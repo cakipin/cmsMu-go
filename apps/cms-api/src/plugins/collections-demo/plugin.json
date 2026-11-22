@@ -1,0 +1,8 @@
+{
+  "id": "collections-demo",
+  "name": "Collections Demo (Campaigns & Donations)",
+  "version": "1.0.0",
+  "author": "CMSMu Core Team",
+  "category": "Demo & Reference",
+  "description": "Plugin percontohan Dynamic Collections (campaigns & donations dengan relasi dan workflow) untuk panduan DX developer."
+}

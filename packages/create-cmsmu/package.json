@@ -1,0 +1,27 @@
+{
+  "name": "create-cmsmu",
+  "version": "1.0.0",
+  "description": "Official project scaffolder for the CMSMu Ecosystem (Edge, Fullstack Astro, and Hybrid VPS)",
+  "type": "module",
+  "bin": {
+    "create-cmsmu": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "templates"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node ../../scripts/verify-publishable-packages.mjs --fix-esm dist",
+    "check-types": "tsc --noEmit"
+  },
+  "keywords": ["cmsmu", "cloudflare", "hono", "drizzle", "astro", "cms"],
+  "author": "LabMu Engineering",
+  "license": "MIT"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "hyperdrive-engine",
+  "name": "Hyperdrive Zero-D1 Engine",
+  "version": "1.0.0",
+  "author": "CMSMu Core Team",
+  "description": "Modul perutean terpisah berperforma tinggi dengan koneksi Cloudflare Hyperdrive ke MySQL Primary untuk mencapai 100% Zero Read & Zero Write D1.",
+  "category": "Database & Scaling"
+}

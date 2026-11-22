@@ -1,0 +1,8 @@
+{
+  "id": "extensions-market-plugin",
+  "name": "Public Extension Registry & Store",
+  "version": "1.0.0",
+  "author": "CMSMu Core Team",
+  "category": "Core Framework",
+  "description": "Katalog publik resmi dan penginstal 1-Click untuk Plugin serta Tema CMSMu dengan verifikasi integritas SHA-256 dan proteksi Anti-Zip Slip."
+}

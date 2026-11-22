@@ -1,0 +1,19 @@
+{
+  "name": "__PROJECT_NAME__",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npx turbo run dev",
+    "build": "node scripts/build.mjs",
+    "deploy:staging": "npx turbo run deploy:staging"
+  },
+  "devDependencies": {
+    "turbo": "^2.10.12",
+    "wrangler": "^4.118.0"
+  }
+}

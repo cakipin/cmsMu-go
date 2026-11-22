@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="fav-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="fav-accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#14b8a6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base Rounded Cube -->
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#fav-grad)"/>
+  
+  <!-- CMS Modern Isometric Blocks -->
+  <!-- Top Face -->
+  <path d="M16 31 L32 22 L48 31 L32 40 Z" fill="#ffffff" fill-opacity="0.95"/>
+  <!-- Left Face -->
+  <path d="M16 33.5 L32 42.5 L32 51.5 L16 42.5 Z" fill="#ffffff" fill-opacity="0.75"/>
+  <!-- Right Face -->
+  <path d="M32 42.5 L48 33.5 L48 42.5 L32 51.5 Z" fill="#ffffff" fill-opacity="0.55"/>
+  
+  <!-- Core Pivot -->
+  <circle cx="32" cy="31" r="4.5" fill="url(#fav-accent)"/>
+</svg>

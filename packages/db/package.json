@@ -1,0 +1,87 @@
+{
+  "name": "@cmsmu/db",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src/schema.sql"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "development": "./src/schema.ts",
+      "import": "./dist/schema.js",
+      "default": "./dist/schema.js"
+    },
+    "./schema-i18n": {
+      "types": "./dist/schema-i18n.d.ts",
+      "development": "./src/schema-i18n.ts",
+      "import": "./dist/schema-i18n.js",
+      "default": "./dist/schema-i18n.js"
+    },
+    "./query-guard": {
+      "types": "./dist/query-guard/index.d.ts",
+      "development": "./src/query-guard/index.ts",
+      "import": "./dist/query-guard/index.js",
+      "default": "./dist/query-guard/index.js"
+    },
+    "./query-guard/*": {
+      "types": "./dist/query-guard/*.d.ts",
+      "development": "./src/query-guard/*.ts",
+      "import": "./dist/query-guard/*.js",
+      "default": "./dist/query-guard/*.js"
+    },
+    "./utils/timestamps": {
+      "types": "./dist/utils/timestamps.d.ts",
+      "development": "./src/utils/timestamps.ts",
+      "import": "./dist/utils/timestamps.js",
+      "default": "./dist/utils/timestamps.js"
+    },
+    "./collections": {
+      "types": "./dist/collections/index.d.ts",
+      "development": "./src/collections/index.ts",
+      "import": "./dist/collections/index.js",
+      "default": "./dist/collections/index.js"
+    },
+    "./queues": {
+      "types": "./dist/queues/index.d.ts",
+      "development": "./src/queues/index.ts",
+      "import": "./dist/queues/index.js",
+      "default": "./dist/queues/index.js"
+    },
+    "./hyperdrive": {
+      "types": "./dist/hyperdrive.d.ts",
+      "development": "./src/hyperdrive.ts",
+      "import": "./dist/hyperdrive.js",
+      "default": "./dist/hyperdrive.js"
+    }
+  },
+  "imports": {
+    "#query-guard": {
+      "development": "./src/query-guard/guard-enforcer.ts",
+      "default": "./dist/query-guard/guard-enforcer.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node ../../scripts/verify-publishable-packages.mjs --fix-esm dist",
+    "db:generate": "drizzle-kit generate",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "drizzle-kit": "^0.31.10",
+    "typescript": "^6.0.3"
+  }
+}

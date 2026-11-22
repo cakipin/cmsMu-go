@@ -1,0 +1,67 @@
+{
+  "name": "cmsmu",
+  "type": "module",
+  "version": "0.1.8",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "packageManager": "pnpm@11.10.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "pnpm run generate:registries && node scripts/disable-cache.mjs && pnpm run build:all",
+    "build:all": "turbo run build",
+    "generate:registries": "node scripts/generate-registries.mjs",
+    "check:types": "pnpm run generate:registries && turbo run check-types",
+    "check:lock": "node scripts/verify-core-lock.mjs",
+    "core:relock": "node scripts/verify-core-lock.mjs --relock",
+    "check:packages": "node scripts/generate-registries.mjs && node scripts/verify-core-lock.mjs && tsc --noEmit -p packages/db/tsconfig.json && tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/ui/tsconfig.json && tsc --noEmit -p packages/schema-sdui/tsconfig.json && tsc --noEmit -p packages/sdk/tsconfig.json && tsc --noEmit -p packages/theme-editor/tsconfig.json && tsc --noEmit -p packages/cli/tsconfig.json && tsc --noEmit -p packages/create-cmsmu/tsconfig.json && tsc --noEmit -p apps/cms-api/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/nextjs-portal/tsconfig.json && tsc --noEmit -p apps/mobile-react-native/tsconfig.json",
+    "check:dual-db": "node scripts/verify-dual-db-guardrails.mjs",
+    "ci:check": "pnpm run check:lock && pnpm run check:dual-db && pnpm run lint && pnpm run format:check && pnpm run check:packages && pnpm run build:all",
+    "test": "node --test tests/*.test.mjs",
+    "simulate:quota": "node scripts/simulate-quota-stress.mjs",
+    "qa:simulate-quota": "node scripts/simulate-quota-stress.mjs",
+    "dev:all": "turbo run dev",
+    "dev:api": "turbo run dev --filter=@cmsmu/cms-api",
+    "dev:web": "turbo run dev --filter=@cmsmu/web",
+    "dev:next": "turbo run dev --filter=@cmsmu/nextjs-portal",
+    "format:check": "prettier --check .",
+    "format": "prettier --write .",
+    "lint": "eslint .",
+    "generate-types": "wrangler types",
+    "predeploy": "node scripts/verify-core-lock.mjs && node scripts/verify-deploy-sync.mjs",
+    "deploy": "pnpm run deploy:web",
+    "deploy:staging": "turbo run deploy:staging --filter=@cmsmu/web",
+    "deploy:api": "turbo run deploy --filter=@cmsmu/cms-api",
+    "deploy:web": "turbo run deploy --filter=@cmsmu/web",
+    "release:bundle": "node scripts/bundle-core-release.mjs",
+    "release:upstream": "node scripts/push-to-git-upstream.mjs",
+    "release:git": "node scripts/push-to-git-upstream.mjs",
+    "setup": "node scripts/setup-cloud.mjs",
+    "install:cloud": "node scripts/setup-cloud.mjs",
+    "sync:client": "node scripts/sync-core-to-client.mjs",
+    "sync:client:dry": "node scripts/sync-core-to-client.mjs --dry-run",
+    "commit:modular": "node scripts/commit-modular.mjs",
+    "verify:bindings": "node scripts/verify-developer-bindings.mjs",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "aws4fetch": "^1.0.20",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.12.33",
+    "wrangler": "^4.118.0"
+  },
+  "devDependencies": {
+    "@typescript-eslint/parser": "^8.62.0",
+    "drizzle-kit": "^0.31.10",
+    "eslint": "^10.6.0",
+    "eslint-plugin-astro": "^1.3.1",
+    "prettier": "3.9.3",
+    "turbo": "^2.10.12",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "name": "CMSMu Core Framework",
+  "version": "0.1.8",
+  "buildDate": "2026-11-22",
+  "changelog": "Rilis stabil Core CMSMu v0.1.8 (Full Core Lock v2 + Anti-Injection, Zero-Touch Extensibility, HttpOnly SSR Edge Auth Gate, Outer Edge Security Perimeter, SemVer createCmsMuApp() & Multi-SDK, WCAG AA 100/100)",
+  "minCompatibleSchema": "0.1.0",
+  "channel": "stable",
+  "lockedCoreFilesCount": 224,
+  "capabilities": [
+    "headless-api",
+    "puck-visual-editor",
+    "auto-db-migration",
+    "sso-muhammadiyah-auth",
+    "ota-client-runtime",
+    "on-demand-post-fetching",
+    "r2-multi-adapter",
+    "turborepo-monorepo",
+    "image-cropper-wysiwyg",
+    "mobile-responsive-admin",
+    "hook-lifecycle-engine",
+    "zero-overquota-query-guard",
+    "dynamic-collections-sdui",
+    "dual-mode-queues-webhooks-v2",
+    "cli-scaffolder-and-extension-registry"
+  ],
+  "bundledPlugins": [
+    "sso-muhammadiyah",
+    "ota",
+    "collections-plugin",
+    "queues-plugin",
+    "extensions-market-plugin"
+  ],
+  "updateUrl": "https://cms.labmu.dev/api/addons/ota/manifest",
+  "bundleUrl": "https://cms.labmu.dev/api/addons/ota/bundle/admin.js",
+  "repository": "https://github.com/cakipin/cmsMu-go",
+  "downloadUrl": "https://github.com/cakipin/cmsMu-go/archive/refs/tags/v0.1.8.zip",
+  "updatedComponents": [
+    {
+      "name": "Phase 2-5 Framework Kernel, Dynamic Collections, Queues & CLI Ecosystem",
+      "type": "core-framework",
+      "paths": [
+        "packages/core/",
+        "packages/db/",
+        "packages/cli/",
+        "packages/create-cmsmu/",
+        "apps/cms-api/src/plugins/collections/",
+        "apps/cms-api/src/plugins/queues/",
+        "apps/cms-api/src/plugins/extensions-market/"
+      ],
+      "description": "Integrasi runtime end-to-end Hook Engine, Multi-Tier KV Cache, Dynamic Collections SDUI, Cloudflare Queues Consumer + Incoming/Outgoing HMAC Webhooks v2, CLI Scaffolder 4 preset, dan Dynamic Extension Marketplace dengan 20 berkas core-lock.json utuh.",
+      "updatedAt": "2026-11-02T00:00:00.000Z"
+    },
+    {
+      "name": "User Profile Avatar & Admin Mobile Overhaul Patch",
+      "type": "admin-ui",
+      "paths": [
+        "apps/cms-api/src/modules/users/users.router.ts",
+        "apps/cms-api/src/modules/admin/ui/blocks/profile.page.ts",
+        "apps/cms-api/src/modules/admin/ui/blocks/cms.logic.ts"
+      ],
+      "description": "Upload foto profil interaktif ke Cloudflare R2, responsive mobile sidebar default (tertutup di mobile), anti-flicker login guard, dan role guard keamanan.",
+      "updatedAt": "2026-10-21T00:00:00.000Z"
+    },
+    {
+      "name": "Theme Builder & Header Customizer Patch",
+      "type": "theme-builder",
+      "paths": [
+        "apps/cms-api/src/modules/theme-builder/",
+        "apps/cms-api/src/modules/theme-editor/",
+        "apps/web/src/components/builder/CmsMuCanvasApp.tsx"
+      ],
+      "description": "Auto-Adaptive Header Text Contrast, Dark/Light Mode Canvas & Block Sections, Mobile Hamburger Drawer, Sticky/Fixed positioning, dan sinkronisasi otomatis Header antar-Homepage.",
+      "updatedAt": "2026-10-20T00:00:00.000Z"
+    },
+    {
+      "name": "Overhaul Mobile Responsive 17 Modul Admin & Editor",
+      "type": "admin-ui",
+      "paths": [
+        "apps/cms-api/src/modules/admin/ui/blocks/"
+      ],
+      "description": "Dual-view kartu responsif mobile + tabel desktop pada 17 modul admin, toolbar kustom mobile-friendly, ukuran tap target 44px, dan perbaikan strict type safety.",
+      "updatedAt": "2026-10-13T03:00:00.000Z"
+    },
+    {
+      "name": "Image Cropper Module & Modal WYSIWYG",
+      "type": "editor",
+      "paths": [
+        "apps/cms-api/src/modules/admin/ui/blocks/editor/editor-media-modal.ts",
+        "apps/cms-api/src/modules/admin/ui/blocks/editor.page.ts",
+        "apps/cms-api/src/modules/admin/ui/blocks/media.page.ts"
+      ],
+      "description": "Integrasi Cropper.js visual dengan rasio aspek standar (16:9, 4:3, 1:1), tombol aksi potong responsif, dan proteksi duplikasi key Alpine.",
+      "updatedAt": "2026-10-09T02:00:00.000Z"
+    },
+    {
+      "name": "Arsitektur Monorepo Turborepo & Restorasi Rute Tema",
+      "type": "core",
+      "paths": [
+        "apps/cms-api/src/modules/public/public.router.ts",
+        "apps/web/src/pages/index.ts",
+        "apps/web/src/utils/honoHandler.ts"
+      ],
+      "description": "Pemisahan modular apps/* dan packages/*, sinkronisasi gateway Astro SSR dengan Core Hono Theme Renderer.",
+      "updatedAt": "2026-10-09T02:00:00.000Z"
+    },
+    {
+      "name": "Multi-Adapter R2 Native & On-Demand Post Fetching",
+      "type": "core",
+      "paths": [
+        "apps/cms-api/src/modules/media/media.router.ts",
+        "apps/cms-api/src/modules/posts/posts.router.ts",
+        "packages/db/src/schema/"
+      ],
+      "description": "Optimasi Drizzle ORM query, batch taxonomy, dan proxy media legacy.",
+      "updatedAt": "2026-10-09T02:00:00.000Z"
+    }
+  ]
+}

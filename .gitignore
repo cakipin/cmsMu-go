@@ -1,0 +1,59 @@
+# build output
+dist/
+dist-release/
+.next/
+**/.next/
+*.tsbuildinfo
+
+# generated types
+.astro/
+
+# dependencies
+node_modules/
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# environment variables
+.env
+.env.production
+
+# macOS-specific files
+.DS_Store
+
+# jetbrains setting folder
+.idea/
+
+# pagefind
+public/pagefind
+
+# pnpm
+.pnpm-store
+
+# docker compose
+compose.override.yaml
+.wrangler/
+**/.wrangler/
+.turbo/
+**/.turbo/
+.env*
+!.env.example
+
+# Local SQLite & credentials
+*.sqlite
+*.sqlite3
+*.db
+credentials.json
+wrangler.jsonc.bak
+
+# AI Instructions & Internal SOP (Strict Ignore)
+GEMINI.md
+gemini.md
+*SOP*
+*sop*
+docs/*SOP*
+docs/*sop*
+.agents/

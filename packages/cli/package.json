@@ -1,0 +1,28 @@
+{
+  "name": "@cmsmu/cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Workspace DevTools CLI for the CMSMu Ecosystem (make:*, doctor, ext:*)",
+  "type": "module",
+  "bin": {
+    "cmsmu": "./bin/cmsmu.mjs"
+  },
+  "main": "./dist/bin/cmsmu.js",
+  "types": "./dist/bin/cmsmu.d.ts",
+  "files": ["dist", "bin"],
+  "exports": {
+    ".": {
+      "types": "./dist/bin/cmsmu.d.ts",
+      "development": "./src/bin/cmsmu.ts",
+      "import": "./dist/bin/cmsmu.js",
+      "default": "./dist/bin/cmsmu.js"
+    }
+  },
+  "dependencies": {
+    "@cmsmu/core": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node ../../scripts/verify-publishable-packages.mjs --fix-esm dist",
+    "check-types": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cmsmu-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": [
+    "global_fetch_strictly_public",
+    "nodejs_compat"
+  ],
+  "upload_source_maps": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cmsmu_db",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "cmsmu_media"
+    },
+    {
+      "binding": "BUCKET",
+      "bucket_name": "cmsmu_media"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "00000000000000000000000000000000"
+    },
+    {
+      "binding": "SESSION",
+      "id": "00000000000000000000000000000001"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "queues": {
+    "producers": [
+      {
+        "queue": "cmsmu-jobs",
+        "binding": "CMSMU_QUEUE"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "cmsmu-jobs",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "dead_letter_queue": "cmsmu-jobs-dlq"
+      }
+    ]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

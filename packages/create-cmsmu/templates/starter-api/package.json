@@ -1,0 +1,22 @@
+{
+  "name": "__PROJECT_NAME__",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "build": "node scripts/build.mjs",
+    "deploy:staging": "npx wrangler deploy --env staging",
+    "db:migrate": "npx wrangler d1 execute __PROJECT_NAME__-db --local --file=schema/0001_init.sql"
+  },
+  "dependencies": {
+    "@cmsmu/core": "^1.0.0",
+    "@cmsmu/db": "^1.0.0",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.12.33"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "wrangler": "^4.118.0"
+  }
+}

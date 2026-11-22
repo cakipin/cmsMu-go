@@ -1,0 +1,58 @@
+---
+const projectTitle = "__PROJECT_NAME__";
+---
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{projectTitle} — CMSMu Astro Portal</title>
+    <style>
+      :root {
+        --bg-canvas: #f8fafc;
+        --bg-surface: #ffffff;
+        --border-subtle: #e2e8f0;
+        --text-primary: #0f172a;
+        --text-secondary: #475569;
+        --accent-primary: #0f766e;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg-canvas: #090d16;
+          --bg-surface: #111827;
+          --border-subtle: #1e293b;
+          --text-primary: #f8fafc;
+          --text-secondary: #94a3b8;
+          --accent-primary: #14b8a6;
+        }
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: var(--bg-canvas);
+        color: var(--text-primary);
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 48px 16px;
+      }
+      .surface {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: 16px;
+        padding: 32px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="surface">
+        <h1>{projectTitle}</h1>
+        <p style="color: var(--text-secondary);">
+          Portal Fullstack Astro SSR + Hono Edge API siap dijalankan di Cloudflare Pages.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

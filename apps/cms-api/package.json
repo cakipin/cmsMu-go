@@ -1,0 +1,40 @@
+{
+  "name": "@cmsmu/cms-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./modules/theme-builder": "./src/modules/theme-builder/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check-types": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cmsmu/core": "workspace:*",
+    "@cmsmu/db": "workspace:*",
+    "@cmsmu/schema-sdui": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.12.33",
+    "@puckeditor/core": "^0.22.4",
+    "@resvg/resvg-js": "^2.6.2",
+    "satori": "^0.26.0",
+    "lucide-react": "^1.28.0",
+    "cheerio": "^1.2.0",
+    "dayjs": "^1.11.21",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.118.0"
+  }
+}

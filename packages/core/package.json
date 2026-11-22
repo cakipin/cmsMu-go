@@ -1,0 +1,83 @@
+{
+  "name": "@cmsmu/core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./hooks": {
+      "types": "./dist/hooks/index.d.ts",
+      "development": "./src/hooks/index.ts",
+      "import": "./dist/hooks/index.js",
+      "default": "./dist/hooks/index.js"
+    },
+    "./collections": {
+      "types": "./dist/collections/index.d.ts",
+      "development": "./src/collections/index.ts",
+      "import": "./dist/collections/index.js",
+      "default": "./dist/collections/index.js"
+    },
+    "./queues": {
+      "types": "./dist/queues/index.d.ts",
+      "development": "./src/queues/index.ts",
+      "import": "./dist/queues/index.js",
+      "default": "./dist/queues/index.js"
+    },
+    "./webhooks": {
+      "types": "./dist/webhooks/index.d.ts",
+      "development": "./src/webhooks/index.ts",
+      "import": "./dist/webhooks/index.js",
+      "default": "./dist/webhooks/index.js"
+    },
+    "./registry": {
+      "types": "./dist/registry/index.d.ts",
+      "development": "./src/registry/index.ts",
+      "import": "./dist/registry/index.js",
+      "default": "./dist/registry/index.js"
+    },
+    "./security": {
+      "types": "./dist/security/index.d.ts",
+      "development": "./src/security/index.ts",
+      "import": "./dist/security/index.js",
+      "default": "./dist/security/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/index.d.ts",
+      "development": "./src/runtime/index.ts",
+      "import": "./dist/runtime/index.js",
+      "default": "./dist/runtime/index.js"
+    },
+    "./services/*": {
+      "types": "./dist/services/*.d.ts",
+      "development": "./src/services/*",
+      "import": "./dist/services/*.js",
+      "default": "./dist/services/*.js"
+    },
+    "./utils/*": {
+      "types": "./dist/utils/*.d.ts",
+      "development": "./src/utils/*",
+      "import": "./dist/utils/*.js",
+      "default": "./dist/utils/*.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node ../../scripts/verify-publishable-packages.mjs --fix-esm dist",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cmsmu/db": "workspace:*",
+    "drizzle-orm": "^0.45.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260801.1",
+    "typescript": "^6.0.3"
+  }
+}

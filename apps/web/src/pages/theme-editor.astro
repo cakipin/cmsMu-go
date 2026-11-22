@@ -1,0 +1,93 @@
+---
+// Halaman Visual Page Builder cmsMu Canvas (Zero External Dependency)
+import CmsMuCanvasApp from "../components/builder/CmsMuCanvasApp";
+import { verifyUserToken, getJwtSecret } from "@cmsmu/cms-api/modules/users/auth.helper";
+import { isPluginActive } from "@cmsmu/cms-api/plugins/index";
+import { THEME_EDITOR_ROLES } from "@cmsmu/theme-editor";
+import { env } from "cloudflare:workers";
+
+export const prerender = false;
+
+import "@/styles/global.css";
+
+// 🛡️ STRICT SSR AUTH GUARD: Proteksi Akses Theme Editor
+let token = Astro.cookies.get("labmu_token")?.value || "";
+
+if (!token) {
+  const cookieHeader = Astro.request.headers.get("cookie") || "";
+  const match = cookieHeader.match(/(?:^|;\s*)labmu_token=([^;]+)/);
+  if (match && match[1]) {
+    token = decodeURIComponent(match[1]);
+  }
+}
+
+if (!token) {
+  const authHeader = Astro.request.headers.get("authorization") || "";
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    token = authHeader.substring(7).trim();
+  }
+}
+
+let isAuthorized = false;
+
+if (token) {
+  try {
+    const cfEnv = env || (Astro.locals as any)?.runtime?.env || (Astro.locals as any)?.cfContext?.env || (globalThis as any).process?.env;
+    const activeSecret = getJwtSecret(cfEnv);
+    
+    let payload: any = null;
+    try {
+      payload = await verifyUserToken(token, activeSecret);
+    } catch {}
+
+    if (payload && payload.role) {
+      const role = String(payload.role).toLowerCase();
+      if ((THEME_EDITOR_ROLES as readonly string[]).includes(role)) {
+        isAuthorized = true;
+      }
+    }
+  } catch {
+    isAuthorized = false;
+  }
+}
+
+if (!isAuthorized) {
+  const currentPath = Astro.url.pathname + Astro.url.search;
+  const redirectTarget = `/admin/login?redirect=${encodeURIComponent(currentPath)}`;
+  return Astro.redirect(redirectTarget, 302);
+}
+
+// 🛡️ FAIL-CLOSED ADDON GUARD: Blokir akses /theme-editor jika plugin theme-editor-plugin nonaktif
+const cfEnvGuard = env || (Astro.locals as any)?.runtime?.env || (Astro.locals as any)?.cfContext?.env || (globalThis as any).process?.env;
+const themeEditorActive = await isPluginActive(cfEnvGuard?.DB, "theme-editor-plugin");
+if (!themeEditorActive) {
+  return Astro.redirect("/admin", 302);
+}
+
+// Ambil slug dari query params
+const slug = Astro.url.searchParams.get("slug") || "home";
+---
+
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>cmsMu Canvas Visual Builder - {slug}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-900 m-0 p-0 overflow-hidden">
+    <!-- Render aplikasi cmsMu Native Canvas Visual Builder -->
+    <CmsMuCanvasApp client:only="react" slug={slug} />
+  </body>
+</html>

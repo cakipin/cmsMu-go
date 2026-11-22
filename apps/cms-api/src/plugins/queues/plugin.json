@@ -1,0 +1,8 @@
+{
+  "id": "queues-plugin",
+  "name": "Background Queues & Async Webhooks Monitor",
+  "version": "1.0.0",
+  "author": "CMSMu Core Team",
+  "category": "Core Framework",
+  "description": "Mesin antrean latar belakang Dual-Mode (Cloudflare Queues + waitUntil fallback) dan pemantauan pengiriman webhook asinkron berstandar HMAC-SHA256."
+}

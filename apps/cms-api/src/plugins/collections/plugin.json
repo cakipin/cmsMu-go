@@ -1,0 +1,8 @@
+{
+  "id": "collections-plugin",
+  "name": "Dynamic Collections & Auto-CRUD Engine",
+  "version": "1.0.0",
+  "author": "CMSMu Core Team",
+  "category": "Core Framework",
+  "description": "Mesin Dynamic Collections code-first dengan generator DDL otomatis, Zod builder, Query Guard, dan SDUI Admin Form/Table generik."
+}
