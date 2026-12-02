@@ -113,10 +113,26 @@ export const staticPage = `
          // ============================================================
          // --- MEDIA LOGIC UNTUK CUSTOM EDITOR ---
          openMediaForEditor() {
+             if (this.view !== 'add-page') return;
              // Trigger buka selector buat editor statis
              window.dispatchEvent(new CustomEvent('save-editor-selection'));
              this.openMediaSelector();
              this.mediaSelectorTarget = 'custom-editor';
+         },
+
+         async previewCurrentPage() {
+             if (!this.form.slug && this.form.title) {
+                 this.form.slug = this.form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+             }
+             if (!this.form.slug) {
+                 if (window.showToast) window.showToast('Isi judul atau slug halaman terlebih dahulu.', 'warning');
+                 return;
+             }
+             if (!window.editingPageId) {
+                 const ok = await this.savePage();
+                 if (!ok) return;
+             }
+             this.previewPage(this.form.slug, this.form.status);
          },
 
          async initPageEditor() {
@@ -166,17 +182,20 @@ export const staticPage = `
                      if (typeof window !== 'undefined' && window.showToast) {
                          window.showToast('Halaman berhasil disimpan!', 'success', 4000);
                      }
+                     return true;
                  } else {
                      const resJson = await res.json().catch(() => ({}));
                      const errMsg = (resJson && resJson.error) || 'Gagal simpan.';
                      if (typeof window !== 'undefined' && window.showToast) {
                          window.showToast('Gagal: ' + errMsg, 'error', 5000);
                      }
+                     return false;
                  }
              } catch(e) { 
                  if (typeof window !== 'undefined' && window.showToast) {
                      window.showToast('Error: ' + e.message, 'error', 5000);
                  }
+                 return false;
              }
              finally { this.isSaving = false; }
          },
@@ -421,9 +440,9 @@ export const staticPage = `
             </div>
 
             <div class="flex items-center gap-2 flex-shrink-0">
-                <a x-show="form.slug" :href="'/' + form.slug + (form.status !== 'publish' ? '?preview=1' : '')" target="_blank" 
+                <a x-show="form.slug || form.title" :href="'/' + form.slug + (form.status !== 'publish' ? '?preview=1' : '')" @click.prevent="previewCurrentPage()" target="_blank" 
                    class="btn min-h-[40px] px-3 py-2 bg-slate-100 text-slate-600 border border-slate-300 rounded-md shadow-sm hover:bg-slate-200 flex items-center justify-center text-xs active:scale-95 transition-all" 
-                   title="Preview Halaman">
+                   :title="form.status !== 'publish' ? 'Pratinjau Draf Halaman' : 'Preview Halaman'">
                     <i class="fas fa-external-link-alt"></i>
                 </a>
                 <button type="button" @click="savePage()" 
@@ -439,7 +458,7 @@ export const staticPage = `
             <div style="min-width:0;">
                 <input x-model="form.title" aria-label="Judul Halaman" placeholder="Judul Halaman..." 
                        class="w-full text-lg sm:text-2xl font-bold p-3 sm:p-3.5 mb-4 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white text-slate-800 transition-all box-border"
-                       @input="if(!window.editingPageId) form.slug = form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');">
+                       @input="if(!window.editingPageId) form.slug = form.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');">
                 
                 <div style="margin-bottom:20px;">
                     ${customEditorTemplate}

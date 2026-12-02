@@ -57,7 +57,7 @@ export function PostsScreen({ currentLocale, onSelectPost, onBack }: Props) {
         <Text style={styles.headerTitle}>
           {currentLocale === "ar" ? "أحدث الأخبار" : "Warta & Berita"}
         </Text>
-        <View style={{ width: 36 }} />
+        <View style={{ width: 48 }} />
       </View>
 
       {loading ? (
@@ -78,15 +78,23 @@ export function PostsScreen({ currentLocale, onSelectPost, onBack }: Props) {
               tintColor="#0a6134"
             />
           }
-          renderItem={({ item }) => (
+          renderItem={({ item }) => {
+            const imgUrl = item.featuredImage || item.featured_image;
+            const rawDate = item.createdAt || item.created_at;
+            const parsed = rawDate ? new Date(rawDate) : null;
+            const dateStr =
+              parsed && !isNaN(parsed.getTime())
+                ? parsed.toLocaleDateString(isRTL ? "ar-EG" : "id-ID")
+                : "";
+            return (
             <TouchableOpacity
               style={styles.card}
               activeOpacity={0.8}
               onPress={() => onSelectPost(item.slug)}
             >
-              {item.featuredImage ? (
+              {imgUrl ? (
                 <Image
-                  source={{ uri: item.featuredImage }}
+                  source={{ uri: imgUrl }}
                   style={styles.cardImage}
                   resizeMode="cover"
                 />
@@ -113,13 +121,12 @@ export function PostsScreen({ currentLocale, onSelectPost, onBack }: Props) {
                   ]}
                 >
                   <Text style={styles.author}>{item.author || "Admin"}</Text>
-                  <Text style={styles.date}>
-                    {new Date(item.createdAt).toLocaleDateString(isRTL ? "ar-EG" : "id-ID")}
-                  </Text>
+                  <Text style={styles.date}>{dateStr}</Text>
                 </View>
               </View>
             </TouchableOpacity>
-          )}
+            );
+          }}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Text style={styles.emptyText}>
@@ -150,9 +157,9 @@ const styles = StyleSheet.create({
     borderBottomColor: "#e2e8f0",
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: "#f1f5f9",
     alignItems: "center",
     justifyContent: "center",

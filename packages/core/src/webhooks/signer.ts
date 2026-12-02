@@ -102,12 +102,15 @@ export function assertSafeWebhookTargetUrl(rawUrl: string): URL {
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
+    host === "::" ||
     host === "::1" ||
+    host === "0:0:0:0:0:0:0:0" ||
     host === "0:0:0:0:0:0:0:1" ||
     host === "0.0.0.0" ||
     host.startsWith("fe80:") ||
-    host.startsWith("fc00:") ||
-    host.startsWith("fd00:")
+    host.startsWith("::ffff:") ||
+    /^f[cd][0-9a-f]{2}:/i.test(host) ||
+    /^0{0,4}:0{0,4}:0{0,4}:0{0,4}:0{0,4}:ffff:/i.test(host)
   ) {
     throw new Error(
       `[ERR_WEBHOOK_SSRF_BLOCKED] Target host "${parsed.hostname}" is a forbidden local/loopback address.`

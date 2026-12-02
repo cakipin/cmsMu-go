@@ -75,7 +75,12 @@ export function extractAuthToken(c: Context): string {
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i].trim();
       if (p.indexOf("labmu_token=") === 0) {
-        const cookieVal = decodeURIComponent(p.substring(12)).trim();
+        let cookieVal = "";
+        try {
+          cookieVal = decodeURIComponent(p.substring(12)).trim();
+        } catch {
+          return "";
+        }
         const lower = cookieVal.toLowerCase();
         if (cookieVal && lower !== "null" && lower !== "undefined") {
           return cookieVal;

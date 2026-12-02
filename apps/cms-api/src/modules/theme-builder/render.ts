@@ -1,6 +1,3 @@
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { Render } from "@puckeditor/core";
 import { puckConfig } from "./config";
 import type { PostItem } from "./types";
 import { renderBlockToHtml } from "./engine/renderer";
@@ -64,7 +61,7 @@ export function renderPuckHtml(options: PuckRenderOptions): string {
   const faviconUrl = escapeHtml(
     site?.site_favicon || site?.favicon || "/favicon.svg"
   );
-  const canonicalUrl = canonical || "/";
+  const canonicalUrl = escapeHtml(canonical || "/");
 
   let puckData: any = { content: [], root: {}, zones: {} };
   try {

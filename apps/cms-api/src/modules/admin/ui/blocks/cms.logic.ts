@@ -187,6 +187,7 @@ if (typeof window !== 'undefined') {
                 if (boot && boot.authenticated && boot.user && boot.user.id) {
                     isSessionValid = true;
                     this.userRole = boot.user.role || 'subscriber';
+                    this.userUsername = boot.user.username || '';
                     this.userName = boot.user.name || boot.user.username || '';
                     this.userAvatar = boot.user.avatar || '';
                     this.userEmail = boot.user.email || '';
@@ -200,6 +201,7 @@ if (typeof window !== 'undefined') {
                             if (u && u.id) {
                                 isSessionValid = true;
                                 this.userRole = u.role || 'subscriber';
+                                this.userUsername = u.username || '';
                                 this.userName = u.name || u.username || '';
                                 this.userAvatar = u.avatar || '';
                                 this.userEmail = u.email || '';
@@ -220,7 +222,7 @@ if (typeof window !== 'undefined') {
                 if (roleLower !== 'superadmin' && roleLower !== 'admin' && roleLower !== 'editor' && roleLower !== 'author') {
                     this.isAuthenticated = false;
                     this.isCheckingSession = false;
-                    const u = encodeURIComponent(this.userName || 'me');
+                    const u = encodeURIComponent(this.userUsername || this.userName || 'me');
                     window.location.replace('/@' + u);
                     return;
                 }
@@ -238,8 +240,10 @@ if (typeof window !== 'undefined') {
             initRouter() {
                 const pathParts = window.location.pathname.split('/').filter(Boolean);
                 const isView = (pathParts[0] === 'admin' && pathParts[1] && pathParts[1] !== 'login') ? pathParts[1] : 'dash';
+                const rawHash = window.location.hash.replace('#', '');
+                const safeHashView = /^edit-[0-9]+$/.test(rawHash) ? '' : rawHash;
                 
-                this.view = window.location.hash.replace('#', '') || isView;
+                this.view = safeHashView || isView;
                 
                 window.addEventListener('popstate', () => { 
                     const parts = window.location.pathname.split('/').filter(Boolean);

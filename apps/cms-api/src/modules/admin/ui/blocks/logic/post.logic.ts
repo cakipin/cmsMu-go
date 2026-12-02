@@ -20,11 +20,14 @@ export const postLogic: Record<string, any> & ThisType<any> = {
     meta_description: "",
     og_image: "",
     type: "post",
-    status: "publish",
+    status: "draft",
     date: "",
     category: "",
     tags: "",
     featured_image: "",
+    featured_image_caption: "",
+    featured_image_alt: "",
+    is_premium: false,
     allow_comments: 1,
   },
 
@@ -120,8 +123,15 @@ export const postLogic: Record<string, any> & ThisType<any> = {
     if (typeof window === "undefined" || this._directEditHydrated) return;
     try {
       const qs = new URLSearchParams(window.location.search || "");
-      const editId = parseInt(qs.get("editId") || "", 10);
-      const editType = qs.get("editType") === "page" ? "page" : "post";
+      let editId = parseInt(qs.get("editId") || "", 10);
+      let editType = qs.get("editType") === "page" ? "page" : "post";
+      if (!Number.isInteger(editId) || editId <= 0) {
+        const hashMatch = String(window.location.hash || "").match(/^#edit-(\d+)$/);
+        if (hashMatch) {
+          editId = parseInt(hashMatch[1], 10);
+          editType = "post";
+        }
+      }
       if (!Number.isInteger(editId) || editId <= 0) return;
       if (loadedKind && loadedKind !== editType) return;
       this._directEditHydrated = true;
@@ -255,11 +265,15 @@ export const postLogic: Record<string, any> & ThisType<any> = {
       og_image: "",
       type: type || "post",
       video_url: "",
-      status: "publish",
+      status: "draft",
       date: now.toISOString().slice(0, 16),
       category: "",
       tags: "",
       featured_image: "",
+      featured_image_caption: "",
+      featured_image_alt: "",
+      is_premium: false,
+      allow_comments: 1,
     };
 
     if (!this.posts || this.posts.length === 0) this.loadPosts();
@@ -326,13 +340,14 @@ export const postLogic: Record<string, any> & ThisType<any> = {
     }
   },
 
-  viewPost(slug: string) {
+  viewPost(slug: string, status?: string) {
     if (!slug) {
       if ((window as any).showToast)
         (window as any).showToast("Slug belum ada.", "warning");
       return;
     }
-    window.open("/" + slug, "_blank");
+    const isDraft = status && status !== "publish";
+    window.open("/" + slug + (isDraft ? "?preview=1" : ""), "_blank");
   },
 
   openFeaturedImageSelector() {

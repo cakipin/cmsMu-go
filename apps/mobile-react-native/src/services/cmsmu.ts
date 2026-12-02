@@ -1,7 +1,11 @@
 import { createCmsMuClient } from "@cmsmu/sdk";
 
-// Endpoint default mengarah ke Cloudflare Staging cmsMu
-const CMSMU_API_URL = "https://cms.labmu.dev";
+// Endpoint dapat dikonfigurasi via ENV (EXPO_PUBLIC_CMSMU_API_URL / CMSMU_API_URL)
+const runtimeEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+const CMSMU_API_URL =
+  runtimeEnv?.EXPO_PUBLIC_CMSMU_API_URL ||
+  runtimeEnv?.CMSMU_API_URL ||
+  "https://cms.labmu.dev";
 
 export const cmsMuClient = createCmsMuClient({
   baseUrl: CMSMU_API_URL,

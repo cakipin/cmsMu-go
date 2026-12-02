@@ -20,10 +20,9 @@ migration.get("/", async c => {
       "ALTER TABLE users ADD COLUMN role TEXT",
       "ALTER TABLE users ADD COLUMN email TEXT",
 
-      // 3. Tabel Settings (Pengaturan)
+      // 3. Tabel Settings (Pengaturan - Parity dengan packages/db/src/schema.ts)
       `CREATE TABLE IF NOT EXISTS settings (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        key TEXT UNIQUE,
+        key TEXT PRIMARY KEY,
         value TEXT
       )`,
 
@@ -74,7 +73,7 @@ migration.get("/", async c => {
       logs,
     });
   } catch (e: any) {
-    return c.json({ success: false, error: e.message });
+    return c.json({ success: false, error: e.message }, 500);
   }
 });
 

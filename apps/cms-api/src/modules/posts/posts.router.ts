@@ -9,6 +9,7 @@ import {
 } from "../../middleware/rbac";
 import { purgePublicHtmlCache } from "../public/helpers";
 import { clearSearchRamCache } from "../public/routes/search.router";
+import { clearTagRamCache } from "../public/routes/taxonomy.router";
 import { invalidatePublicApiCache } from "../public/public-api.router";
 
 const postsRouter = new Hono<{ Bindings: any }>();
@@ -16,6 +17,7 @@ const postsRouter = new Hono<{ Bindings: any }>();
 async function purgePostCaches(env: any, slugs?: Array<string | null | undefined>) {
   await purgePublicHtmlCache(env, { slugs });
   clearSearchRamCache();
+  clearTagRamCache();
   await invalidatePublicApiCache(env, "posts:");
   await invalidatePublicApiCache(env, "meta:categories");
 }
@@ -75,8 +77,8 @@ async function syncPostTags(dbBinding: any, postId: number, rawTags: string): Pr
 postsRouter.get("/", async c => {
   try {
     const db = getDb(c.env.DB);
-    const page = Math.max(1, parseInt(c.req.query("page") || "1", 10));
-    const limit = Math.min(100, Math.max(1, parseInt(c.req.query("limit") || "50", 10)));
+    const page = Math.max(1, parseInt(c.req.query("page") || "1", 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(c.req.query("limit") || "50", 10) || 50));
     const offset = (page - 1) * limit;
     const requestedStatus = c.req.query("status")?.toLowerCase();
     const requestedCategory = c.req.query("category")?.trim();
@@ -217,7 +219,10 @@ postsRouter.get("/:id", async c => {
       ...post,
       meta_title: post.metaTitle,
       meta_description: post.metaDescription,
+      og_image: post.ogImage || "",
       featured_image: post.featuredImage,
+      featured_image_caption: post.featuredImageCaption || "",
+      featured_image_alt: post.featuredImageAlt || "",
       allow_comments: post.allowComments,
       type: post.type || "post",
       video_url: post.videoUrl || "",
@@ -272,7 +277,10 @@ postsRouter.post("/", requireMinRole("author"), async c => {
     const user = await resolveVerifiedUser(c);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
 
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const now = nowIso();
     const hookCtx = buildPostHookContext(c, user.id);
 
@@ -353,10 +361,15 @@ postsRouter.post("/", requireMinRole("author"), async c => {
         excerpt: filteredInsert?.excerpt ?? (body.excerpt || ""),
         metaTitle: filteredInsert?.metaTitle ?? (body.meta_title || ""),
         metaDescription: filteredInsert?.metaDescription ?? (body.meta_description || ""),
+        ogImage: filteredInsert?.ogImage ?? (body.og_image || ""),
         status: finalStatus,
         category: filteredInsert?.category ?? (body.category || "Uncategorized"),
         tags: finalTags,
         featuredImage: finalImage,
+        featuredImageCaption:
+          filteredInsert?.featuredImageCaption ?? (body.featured_image_caption || ""),
+        featuredImageAlt:
+          filteredInsert?.featuredImageAlt ?? (body.featured_image_alt || ""),
         author: filteredInsert?.author ?? authorName,
         authorId: filteredInsert?.authorId ?? authorId,
         allowComments:
@@ -389,7 +402,13 @@ postsRouter.post("/", requireMinRole("author"), async c => {
       await kernelHooks.doAction("content:after_publish", hookPayload, hookCtx);
     }
 
-    return c.json({ success: true, message: "Post Created", id: createdId });
+    return c.json({
+      success: true,
+      message: "Post Created",
+      id: createdId,
+      slug: createdSlug,
+      status: finalStatus,
+    });
   } catch (e: any) {
     if (e instanceof HookFilterError || e?.name === "HookFilterError") {
       return c.json({ error: e.message }, 400);
@@ -436,7 +455,10 @@ postsRouter.put("/:id", requireMinRole("author"), async c => {
       }
     }
 
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const hookCtx = buildPostHookContext(c, user.id);
 
     let status = (body.status || existing.status || "draft").toLowerCase();
@@ -497,10 +519,23 @@ postsRouter.put("/:id", requireMinRole("author"), async c => {
         excerpt: filteredUpdate?.excerpt ?? (body.excerpt !== undefined ? body.excerpt : existing.excerpt),
         metaTitle: filteredUpdate?.metaTitle ?? (body.meta_title !== undefined ? body.meta_title : existing.metaTitle),
         metaDescription: filteredUpdate?.metaDescription ?? (body.meta_description !== undefined ? body.meta_description : existing.metaDescription),
+        ogImage:
+          filteredUpdate?.ogImage ??
+          (body.og_image !== undefined ? body.og_image : existing.ogImage),
         status: finalStatus,
         category: filteredUpdate?.category ?? (body.category !== undefined ? body.category : existing.category),
         tags: finalTags,
         featuredImage: filteredUpdate?.featuredImage ?? initialImage,
+        featuredImageCaption:
+          filteredUpdate?.featuredImageCaption ??
+          (body.featured_image_caption !== undefined
+            ? body.featured_image_caption
+            : existing.featuredImageCaption),
+        featuredImageAlt:
+          filteredUpdate?.featuredImageAlt ??
+          (body.featured_image_alt !== undefined
+            ? body.featured_image_alt
+            : existing.featuredImageAlt),
         allowComments:
           body.allow_comments !== undefined
             ? (body.allow_comments ? 1 : 0)
@@ -508,6 +543,10 @@ postsRouter.put("/:id", requireMinRole("author"), async c => {
         isPremium: body.is_premium !== undefined ? (body.is_premium ? 1 : 0) : existing.isPremium,
         type: filteredUpdate?.type ?? (body.type || existing.type),
         videoUrl: filteredUpdate?.videoUrl ?? (body.video_url !== undefined ? body.video_url : existing.videoUrl),
+        createdAt:
+          typeof body.created_at === "string" && body.created_at.trim()
+            ? body.created_at.trim()
+            : existing.createdAt,
         updatedAt: nowIso(),
       })
       .where(eq(posts.id, id))
@@ -529,7 +568,13 @@ postsRouter.put("/:id", requireMinRole("author"), async c => {
       await kernelHooks.doAction("content:after_publish", hookPayload, hookCtx);
     }
 
-    return c.json({ success: true, message: "Post Updated" });
+    return c.json({
+      success: true,
+      message: "Post Updated",
+      id,
+      slug: nextSlug,
+      status: finalStatus,
+    });
   } catch (e: any) {
     if (e instanceof HookFilterError || e?.name === "HookFilterError") {
       return c.json({ error: e.message }, 400);
@@ -553,12 +598,22 @@ postsRouter.delete("/:id", requireMinRole("editor"), async c => {
     const actor = await resolveVerifiedUser(c);
     const hookCtx = buildPostHookContext(c, actor?.id);
 
-    // SUPPORT BULK DELETE (Dipisahkan koma)
+    // SUPPORT BULK DELETE (Dipisahkan koma, dibatasi maksimal 50 ID per request)
     if (idParam.includes(",")) {
-      const ids = idParam
-        .split(",")
-        .map(i => parseInt(i.trim(), 10))
-        .filter(i => !isNaN(i));
+      const ids = Array.from(
+        new Set(
+          idParam
+            .split(",")
+            .map(i => parseInt(i.trim(), 10))
+            .filter(i => Number.isInteger(i) && i > 0)
+        )
+      );
+      if (ids.length > 50) {
+        return c.json(
+          { error: "Maksimal 50 artikel per permintaan bulk delete." },
+          400
+        );
+      }
       let slugsToPurge: string[] = [];
       let deletedRows: Array<{ id: number; slug: string | null }> = [];
       if (ids.length > 0) {
@@ -610,9 +665,12 @@ postsRouter.post(
   requireMinRole("editor"),
   async c => {
     try {
-      const body = await c.req.json();
-      const oldName = (body.oldName || "").trim();
-      const newName = (body.newName || "").trim();
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ error: "Payload JSON tidak valid" }, 400);
+      }
+      const oldName = String(body.oldName || "").trim();
+      const newName = String(body.newName || "").trim();
 
       if (!oldName || !newName) {
         return c.json({ error: "Nama kategori lama dan baru wajib diisi" }, 400);
@@ -642,8 +700,11 @@ postsRouter.post(
   requireMinRole("editor"),
   async c => {
     try {
-      const body = await c.req.json();
-      const name = (body.name || "").trim();
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ error: "Payload JSON tidak valid" }, 400);
+      }
+      const name = String(body.name || "").trim();
 
       if (!name || name === "Uncategorized") {
         return c.json(
@@ -673,7 +734,10 @@ postsRouter.post(
 
 postsRouter.post("/taxonomy/rename-tag", requireMinRole("editor"), async c => {
   try {
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const oldTag = String(body.oldTag || body.oldName || "").trim();
     const newTag = String(body.newTag || body.newName || "").trim();
 
@@ -684,7 +748,16 @@ postsRouter.post("/taxonomy/rename-tag", requireMinRole("editor"), async c => {
     const db = getDb(c.env.DB);
     const oldSlug = normalizeTagSlug(oldTag);
     const newSlug = normalizeTagSlug(newTag);
-    if (oldSlug && newSlug) {
+    if (oldSlug && newSlug && oldSlug !== newSlug) {
+      // Hapus duplikasi sebelum rename agar post yang sudah memiliki newSlug tidak mendapat baris ganda
+      await c.env.DB.prepare(
+        `DELETE FROM post_tags
+         WHERE tag_slug = ?
+           AND post_id IN (SELECT post_id FROM post_tags WHERE tag_slug = ?)`
+      )
+        .bind(oldSlug, newSlug)
+        .run()
+        .catch(() => {});
       await db
         .update(postTags)
         .set({ tagSlug: newSlug })
@@ -736,7 +809,10 @@ postsRouter.post("/taxonomy/rename-tag", requireMinRole("editor"), async c => {
 
 postsRouter.post("/taxonomy/delete-tag", requireMinRole("editor"), async c => {
   try {
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const tag = String(body.tag || body.name || "").trim();
 
     if (!tag) {

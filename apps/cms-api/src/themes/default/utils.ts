@@ -99,9 +99,26 @@ export function cleanArticleContent(rawHtml: string): string {
   });
   str = str.replace(/\[\/?caption[^\]]*\]/gi, "");
 
-  // 2. Bersihkan embed berbahaya atau iklan
-  str = str.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
-  str = str.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
+  // 2. Bersihkan elemen & atribut berbahaya (Stored XSS Protection)
+  // Ulangi 2 pass untuk memblokir nested bypass seperti <scr<script>ipt>
+  for (let pass = 0; pass < 2; pass++) {
+    str = str
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
+      .replace(/<(?:iframe|object|embed|applet|form|base|meta|link|svg|math)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|form|base|meta|link|svg|math)>/gi, "")
+      .replace(/<(?:script|style|iframe|object|embed|applet|form|base|meta|link|svg|math)\b[^>]*\/?>/gi, "")
+      // Hapus seluruh inline event handler (onload, onerror, onclick, ontoggle, dll)
+      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      // Netralkan protokol berbahaya javascript:, vbscript:, data:text/html pada href/src/xlink:href/action/formaction
+      .replace(
+        /\b(href|src|xlink:href|action|formaction)\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"']*\2/gi,
+        '$1="#"'
+      )
+      .replace(
+        /\b(href|src|xlink:href|action|formaction)\s*=\s*(?:javascript|vbscript):[^\s>]+/gi,
+        '$1="#"'
+      );
+  }
 
   // 3. Sanitasi tabel ke dalam wrapper responsif
   str = str.replace(

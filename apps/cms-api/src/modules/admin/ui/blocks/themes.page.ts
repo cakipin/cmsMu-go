@@ -116,7 +116,7 @@ export const themesPage = `
            
            <div>
              <div class="aspect-[16/10] bg-slate-100 relative border-b border-slate-100 overflow-hidden">
-                 <img :src="t.thumbnail || 'https://placehold.co/600x400/0d9488/ffffff?text=' + encodeURIComponent(t.name || 'Theme')" :alt="t.name || 'Pratinjau Tema'" class="w-full h-full object-cover" loading="lazy">
+                 <img :src="t.thumbnail || 'data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22600%22 height=%22375%22 viewBox=%220 0 600 375%22%3E%3Crect width=%22600%22 height=%22375%22 fill=%22%230d9488%22/%3E%3Ctext x=%22300%22 y=%22195%22 text-anchor=%22middle%22 fill=%22%23ffffff%22 font-family=%22sans-serif%22 font-size=%2228%22 font-weight=%22700%22%3E' + encodeURIComponent(String(t.name || 'Theme').replace(/[^a-zA-Z0-9 ._-]/g, '')) + '%3C/text%3E%3C/svg%3E'" :alt="t.name || 'Pratinjau Tema'" class="w-full h-full object-cover" loading="lazy">
                  
                  <div x-show="t.active" class="absolute top-3 right-3 inline-flex items-center gap-1.5 bg-emerald-600 text-white px-3 py-1 text-[11px] font-bold rounded-full shadow-md">
                     <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> Aktif

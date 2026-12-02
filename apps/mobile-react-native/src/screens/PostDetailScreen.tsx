@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
   Image,
+  RefreshControl,
   ActivityIndicator,
   StyleSheet,
 } from "react-native";
@@ -20,27 +21,31 @@ export function PostDetailScreen({ slug, currentLocale, onBack }: Props) {
   const isRTL = currentLocale === "ar";
   const [post, setPost] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchDetail = useCallback(async () => {
+    try {
+      const res = await cmsMuClient.posts.get(slug, { locale: currentLocale });
+      if (res && res.data) {
+        setPost(res.data);
+      }
+    } catch {
+      setPost(null);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [slug, currentLocale]);
 
   useEffect(() => {
-    let isMounted = true;
-    cmsMuClient.posts
-      .get(slug, { locale: currentLocale })
-      .then(res => {
-        if (isMounted && res && res.data) {
-          setPost(res.data);
-        }
-      })
-      .catch(() => {
-        if (isMounted) setPost(null);
-      })
-      .finally(() => {
-        if (isMounted) setLoading(false);
-      });
+    setLoading(true);
+    fetchDetail();
+  }, [fetchDetail]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [slug, currentLocale]);
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchDetail();
+  }, [fetchDetail]);
 
   // Membersihkan tag HTML dasar untuk tampilan naskah native
   const stripHtml = (html?: string) => {
@@ -63,7 +68,7 @@ export function PostDetailScreen({ slug, currentLocale, onBack }: Props) {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {post?.title || (currentLocale === "ar" ? "قراءة الخبر" : "Baca Berita")}
         </Text>
-        <View style={{ width: 36 }} />
+        <View style={{ width: 48 }} />
       </View>
 
       {loading ? (
@@ -71,7 +76,17 @@ export function PostDetailScreen({ slug, currentLocale, onBack }: Props) {
           <ActivityIndicator size="large" color="#0a6134" />
         </View>
       ) : post ? (
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={["#0a6134"]}
+              tintColor="#0a6134"
+            />
+          }
+        >
           {post.category ? (
             <Text style={[styles.category, isRTL && styles.textRTL]}>
               {post.category}
@@ -84,17 +99,23 @@ export function PostDetailScreen({ slug, currentLocale, onBack }: Props) {
             <Text style={styles.author}>Oleh {post.author || "Admin"}</Text>
             <Text style={styles.dot}>•</Text>
             <Text style={styles.date}>
-              {new Date(post.createdAt).toLocaleDateString(isRTL ? "ar-EG" : "id-ID", {
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-              })}
+              {(() => {
+                const raw = post.createdAt || post.created_at;
+                const d = raw ? new Date(raw) : null;
+                return d && !isNaN(d.getTime())
+                  ? d.toLocaleDateString(isRTL ? "ar-EG" : "id-ID", {
+                      year: "numeric",
+                      month: "long",
+                      day: "numeric",
+                    })
+                  : "";
+              })()}
             </Text>
           </View>
 
-          {post.featuredImage ? (
+          {(post.featuredImage || post.featured_image) ? (
             <Image
-              source={{ uri: post.featuredImage }}
+              source={{ uri: post.featuredImage || post.featured_image }}
               style={styles.featuredImage}
               resizeMode="cover"
             />
@@ -130,9 +151,9 @@ const styles = StyleSheet.create({
     borderBottomColor: "#e2e8f0",
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: "#f1f5f9",
     alignItems: "center",
     justifyContent: "center",

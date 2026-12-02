@@ -64,7 +64,7 @@ export const MIGRATIONS: MigrationStep[] = [
         .run();
       await db
         .prepare(
-          `CREATE TABLE IF NOT EXISTS menus (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, url TEXT NOT NULL, order_num INTEGER DEFAULT 0, parent_id INTEGER, target TEXT DEFAULT '_self', created_at DATETIME DEFAULT CURRENT_TIMESTAMP);`
+          `CREATE TABLE IF NOT EXISTS menus (id TEXT PRIMARY KEY, label TEXT NOT NULL, url TEXT NOT NULL, order_num INTEGER DEFAULT 0, parent_id TEXT, target TEXT DEFAULT '_self', created_at DATETIME DEFAULT CURRENT_TIMESTAMP);`
         )
         .run();
     },
@@ -365,6 +365,64 @@ export const MIGRATIONS: MigrationStep[] = [
         "CREATE INDEX IF NOT EXISTS idx_post_tags_post_id ON post_tags(post_id);"
       );
 
+      // 3b. Backfill idempoten post_tags dari kolom posts.tags eksisting (maks 200 artikel publish terakhir)
+      try {
+        const existingTagRow = await db
+          .prepare("SELECT 1 as ok FROM post_tags LIMIT 1")
+          .first();
+        if (!existingTagRow) {
+          const seedPosts = await db
+            .prepare(
+              "SELECT id, tags, created_at FROM posts WHERE tags IS NOT NULL AND TRIM(tags) != '' ORDER BY created_at DESC LIMIT 200"
+            )
+            .all();
+          const stmts: any[] = [];
+          for (const row of (seedPosts?.results || []) as any[]) {
+            const postId = Number(row.id);
+            if (!postId) continue;
+            const createdAt = row.created_at || new Date().toISOString();
+            const slugs = Array.from(
+              new Set(
+                String(row.tags || "")
+                  .split(",")
+                  .map((t: string) =>
+                    t
+                      .toLowerCase()
+                      .trim()
+                      .replace(/^#/, "")
+                      .replace(/[^a-z0-9\s-]/g, "")
+                      .replace(/\s+/g, "-")
+                      .replace(/-+/g, "-")
+                      .replace(/^-|-$/g, "")
+                      .slice(0, 64)
+                  )
+                  .filter(Boolean)
+              )
+            ).slice(0, 20);
+            for (const tagSlug of slugs) {
+              stmts.push(
+                db
+                  .prepare(
+                    "INSERT INTO post_tags (post_id, tag_slug, created_at) VALUES (?, ?, ?)"
+                  )
+                  .bind(postId, tagSlug, createdAt)
+              );
+            }
+          }
+          if (stmts.length > 0 && typeof db.batch === "function") {
+            for (let i = 0; i < stmts.length; i += 50) {
+              await db.batch(stmts.slice(i, i + 50));
+            }
+          } else {
+            for (const s of stmts) {
+              await s.run();
+            }
+          }
+        }
+      } catch {
+        // Non-fatal jika tabel posts belum terisi
+      }
+
       // 4. Tabel i18n (packages/db/src/schema-i18n.ts)
       await db
         .prepare(
@@ -386,6 +444,14 @@ export const MIGRATIONS: MigrationStep[] = [
           );`
         )
         .run();
+    },
+  },
+  {
+    id: "2026_12_02_010_tenant_runtime_hardening",
+    version: "0.2.0",
+    name: "Tenant Runtime Hardening Baseline (Reserved Step)",
+    up: async (_db: any) => {
+      // No-op for standalone tenant runtime (cmsMu-go)
     },
   },
 ];

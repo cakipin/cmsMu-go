@@ -1,5 +1,6 @@
 import type { Context, Next } from "hono";
 import { verify } from "hono/jwt";
+import { isTokenRevoked } from "@cmsmu/core";
 import { getJwtSecret } from "../modules/users/auth.helper";
 import { extractAuthToken, normalizeUserRole } from "./rbac";
 
@@ -18,6 +19,16 @@ export const authMiddleware = async (c: Context, next: Next) => {
 
     if (!payload || typeof payload !== "object" || !payload.id) {
       throw new Error("Payload Token Tidak Valid");
+    }
+
+    const revoked = await isTokenRevoked(
+      c.env,
+      (payload as any).id,
+      typeof (payload as any).iat === "number" ? (payload as any).iat : undefined,
+      typeof (payload as any).iatMs === "number" ? (payload as any).iatMs : undefined
+    );
+    if (revoked) {
+      return c.json({ error: "Sesi telah dicabut. Silakan masuk kembali." }, 401);
     }
 
     const normalizedUser = {
@@ -47,6 +58,16 @@ export const adminOnlyMiddleware = async (c: Context, next: Next) => {
     const payload: any = await verify(token, secret, "HS256");
     if (!payload || typeof payload !== "object" || !payload.id) {
       throw new Error("Payload Token Tidak Valid");
+    }
+
+    const revoked = await isTokenRevoked(
+      c.env,
+      payload.id,
+      typeof payload.iat === "number" ? payload.iat : undefined,
+      typeof payload.iatMs === "number" ? payload.iatMs : undefined
+    );
+    if (revoked) {
+      return c.json({ error: "Sesi telah dicabut. Silakan masuk kembali." }, 401);
     }
 
     const role = normalizeUserRole(payload.role);

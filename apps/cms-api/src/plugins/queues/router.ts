@@ -239,7 +239,23 @@ queuesPluginRouter.get("/logs", async c => {
   }
 
   const rawCursor = c.req.query("cursor");
-  const cursor = rawCursor ? Number(rawCursor) : undefined;
+  let cursor: number | undefined = undefined;
+  if (rawCursor !== undefined && rawCursor !== "") {
+    const parsedCursor = Number(rawCursor);
+    if (!Number.isInteger(parsedCursor) || parsedCursor <= 0) {
+      return c.json(
+        {
+          success: false,
+          error: {
+            code: "ERR_INVALID_CURSOR",
+            message: "Parameter cursor harus berupa integer positif.",
+          },
+        },
+        400
+      );
+    }
+    cursor = parsedCursor;
+  }
   const status = c.req.query("status") || undefined;
 
   const result = await listWebhookDeliveryLogs(c.env.DB, {
@@ -306,6 +322,32 @@ queuesPluginRouter.post("/retry/:jobId", async c => {
     }
   }
 
+  try {
+    assertSafeWebhookTargetUrl(logRow.endpoint_url);
+  } catch (err: any) {
+    return c.json(
+      {
+        success: false,
+        error: {
+          code: "ERR_WEBHOOK_SSRF_BLOCKED",
+          message: err?.message || "Target URL retry ditolak oleh SSRF Guard.",
+        },
+      },
+      422
+    );
+  }
+
+  let resolvedSecret = c.env.WEBHOOK_SECRET;
+  try {
+    const cfg = await loadCachedWebhooksConfig(c.env.DB);
+    const matchedEp = cfg.endpoints.find(
+      ep => ep && ep.url === logRow.endpoint_url && ep.secret
+    );
+    if (matchedEp?.secret) {
+      resolvedSecret = matchedEp.secret;
+    }
+  } catch {}
+
   await updateWebhookDeliveryLogStatus(c.env.DB, logId, {
     status: "pending",
     httpStatus: 0,
@@ -320,7 +362,7 @@ queuesPluginRouter.post("/retry/:jobId", async c => {
     getSafeExecutionCtx(c) as any,
     {
       endpointUrl: logRow.endpoint_url,
-      secret: c.env.WEBHOOK_SECRET,
+      secret: resolvedSecret,
       event: logRow.event,
       payload: parsedPayload,
       logId: logRow.id,
@@ -480,7 +522,17 @@ export async function handlePublicIncomingWebhook(c: Context) {
     secret = cfg.incomingSecret || "";
   }
   if (!secret) {
-    secret = "cmsmu-default-webhook-secret";
+    return c.json(
+      {
+        success: false,
+        error: {
+          code: "ERR_WEBHOOK_SECRET_NOT_CONFIGURED",
+          message:
+            "Incoming webhook secret belum dikonfigurasi pada server (Fail-Closed).",
+        },
+      },
+      503
+    );
   }
 
   const verification = await verifyIncomingWebhook({

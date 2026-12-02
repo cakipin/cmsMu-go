@@ -153,9 +153,16 @@ export const postsPage = `
         /* ========================================== */
         async openEditorCerdas(p) {
             if (!p) {
-                this.view = 'add';
+                const now = new Date();
+                now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
                 this.editingId = null;
-                this.form = {title:'', slug:'', body:'', status:'publish', category:'', tags:'', featured_image:'', type:'post', video_url:'', is_premium: false, allow_comments: true};
+                this.form = {
+                    title:'', slug:'', body:'', excerpt:'', meta_title:'', meta_description:'', og_image:'',
+                    status:'draft', category:'', tags:'', featured_image:'', featured_image_caption:'', featured_image_alt:'',
+                    type:'post', video_url:'', is_premium: false, allow_comments: true,
+                    date: now.toISOString().slice(0, 16)
+                };
+                this.view = 'add';
                 setTimeout(() => { if(window.initCmsEditor) window.initCmsEditor('editor', ''); }, 50);
                 return;
             }

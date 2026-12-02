@@ -58,9 +58,10 @@ async function fetchWithStats(url) {
     const cfCache = res.headers.get("cf-cache-status") || "-";
     
     // Hitungan baris database D1:
-    // HIT-KV = 0 rows read.
+    // HIT-KV / HIT-RAM = 0 rows read.
     // MISS = maks 11 rows read (Lookahead limit 10 + 1).
-    const rowsRead = cacheStatus === "HIT-KV" ? 0 : 11;
+    const isEdgeHit = cacheStatus === "HIT-KV" || cacheStatus === "HIT-RAM";
+    const rowsRead = isEdgeHit ? 0 : 11;
 
     return {
       url,
@@ -122,7 +123,8 @@ async function main() {
     // Eksekusi concurrent requests
     const roundResults = await runQueue(urls, concurrency, async (url) => {
       const res = await fetchWithStats(url);
-      const icon = res.cacheStatus === "HIT-KV" ? "🟢 HIT " : "🟡 MISS";
+      const isHit = res.cacheStatus === "HIT-KV" || res.cacheStatus === "HIT-RAM";
+      const icon = isHit ? "🟢 HIT " : "🟡 MISS";
       const pathOnly = new URL(res.url).pathname + new URL(res.url).search;
       console.log(
         `   [${icon}] ${res.status} | Latency: ${String(res.duration).padStart(4)}ms | D1 Read: ${String(res.rowsRead).padStart(2)} rows | ${pathOnly}`
@@ -142,10 +144,11 @@ async function main() {
   // ANALISIS & KALKULASI HASIL
   const totalRequests = allResults.length;
   const successfulRequests = allResults.filter((r) => r.success).length;
-  const cacheHits = allResults.filter((r) => r.cacheStatus === "HIT-KV").length;
-  const cacheMisses = allResults.filter((r) => r.cacheStatus === "MISS").length;
+  const isCacheHit = (r) => r.cacheStatus === "HIT-KV" || r.cacheStatus === "HIT-RAM";
+  const cacheHits = allResults.filter(isCacheHit).length;
+  const cacheMisses = allResults.filter((r) => !isCacheHit(r)).length;
   const round2Results = allResults.filter((r) => r.round === 2);
-  const round2Hits = round2Results.filter((r) => r.cacheStatus === "HIT-KV").length;
+  const round2Hits = round2Results.filter(isCacheHit).length;
   const round2HitRate = round2Results.length > 0 ? (round2Hits / round2Results.length) * 100 : 0;
 
   const totalD1RowsRead = allResults.reduce((acc, r) => acc + r.rowsRead, 0);

@@ -1,9 +1,47 @@
 import { Hono } from "hono";
-import { getDb, posts, pages } from "@cmsmu/db";
+import { getDb, posts, pages, postTags } from "@cmsmu/db";
+import { kernelHooks } from "@cmsmu/core";
 import { eq, desc } from "drizzle-orm";
-import { requireMinRole } from "../../middleware/rbac";
+import { requireMinRole, resolveVerifiedUser } from "../../middleware/rbac";
 import { purgePublicHtmlCache } from "../public/helpers";
+import { clearSearchRamCache } from "../public/routes/search.router";
+import { clearTagRamCache } from "../public/routes/taxonomy.router";
 import { invalidatePublicApiCache } from "../public/public-api.router";
+
+function normalizeContentTagSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/^#/, "")
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 64);
+}
+
+async function syncContentPostTags(dbBinding: any, postId: number, rawTags: string): Promise<void> {
+  if (!dbBinding || !postId) return;
+  try {
+    const db = getDb(dbBinding);
+    await db.delete(postTags).where(eq(postTags.postId, postId)).run();
+    const slugs = Array.from(
+      new Set(
+        String(rawTags || "")
+          .split(",")
+          .map(normalizeContentTagSlug)
+          .filter(Boolean)
+      )
+    ).slice(0, 20);
+    if (slugs.length > 0) {
+      const ts = new Date().toISOString();
+      await db
+        .insert(postTags)
+        .values(slugs.map(tagSlug => ({ postId, tagSlug, createdAt: ts })))
+        .run();
+    }
+  } catch {}
+}
 
 const contentRouter = new Hono<{
   Bindings: {
@@ -84,7 +122,11 @@ contentRouter.get("/", async c => {
 
 contentRouter.post("/", async c => {
   try {
-    const body = await c.req.json();
+    const actor = await resolveVerifiedUser(c);
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
     const type = String(body.type || "post").toLowerCase();
     const db = getDb(c.env.DB);
     const nowIso = new Date().toISOString();
@@ -105,9 +147,18 @@ contentRouter.post("/", async c => {
           updatedAt: nowIso,
         })
         .returning({ id: pages.id });
+      const createdId = inserted[0]?.id;
       await purgePublicHtmlCache(c.env, { slugs: [pageSlug] });
       await invalidatePublicApiCache(c.env as any, "pages:");
-      return c.json({ success: true, id: inserted[0]?.id });
+      await kernelHooks.doAction("page:after_insert", {
+        id: createdId,
+        slug: pageSlug,
+        title: body.title || "Untitled Page",
+        type: "page",
+        status: body.status || "draft",
+        authorId: actor?.id,
+      });
+      return c.json({ success: true, id: createdId });
     }
 
     const postSlug = body.slug || `post-${Date.now().toString(36)}`;
@@ -127,9 +178,27 @@ contentRouter.post("/", async c => {
         updatedAt: nowIso,
       })
       .returning({ id: posts.id });
+    const createdId = inserted[0]?.id;
+    if (createdId) {
+      await syncContentPostTags(c.env.DB, createdId, String(body.tags || ""));
+    }
     await purgePublicHtmlCache(c.env, { slugs: [postSlug] });
+    clearSearchRamCache();
+    clearTagRamCache();
     await invalidatePublicApiCache(c.env as any, "posts:");
-    return c.json({ success: true, id: inserted[0]?.id });
+    const hookPayload = {
+      id: createdId,
+      slug: postSlug,
+      title: body.title || "Untitled",
+      type: "post",
+      status: body.status || "draft",
+      authorId: actor?.id,
+    };
+    await kernelHooks.doAction("content:after_insert", hookPayload);
+    if (String(body.status || "").toLowerCase() === "publish") {
+      await kernelHooks.doAction("content:after_publish", hookPayload);
+    }
+    return c.json({ success: true, id: createdId });
   } catch (e: any) {
     return c.json({ success: false, error: e.message }, 500);
   }
@@ -137,49 +206,88 @@ contentRouter.post("/", async c => {
 
 contentRouter.put("/:id", async c => {
   const id = Number(c.req.param("id"));
-  if (isNaN(id)) return c.json({ success: false, error: "Invalid ID" }, 400);
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ success: false, error: "Invalid ID" }, 400);
+  }
   try {
-    const body = await c.req.json();
+    const actor = await resolveVerifiedUser(c);
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
     const type = String(body.type || "post").toLowerCase();
     const db = getDb(c.env.DB);
     const nowIso = new Date().toISOString();
 
     if (type === "page") {
-      const existingPage = await db.select({ slug: pages.slug }).from(pages).where(eq(pages.id, id)).get();
+      const existingPage = await db.select().from(pages).where(eq(pages.id, id)).get();
+      if (!existingPage) {
+        return c.json({ success: false, error: "Page not found" }, 404);
+      }
+      const nextSlug = body.slug !== undefined ? body.slug : existingPage.slug;
       await db
         .update(pages)
         .set({
-          title: body.title,
-          slug: body.slug,
-          body: body.body,
-          status: body.status,
-          featuredImage: body.featured_image || "",
+          title: body.title !== undefined ? body.title : existingPage.title,
+          slug: nextSlug,
+          body: body.body !== undefined ? body.body : existingPage.body,
+          status: body.status !== undefined ? body.status : existingPage.status,
+          featuredImage: body.featured_image !== undefined ? body.featured_image : existingPage.featuredImage || "",
           updatedAt: nowIso,
         })
         .where(eq(pages.id, id))
         .run();
-      await purgePublicHtmlCache(c.env, { slugs: [existingPage?.slug, body.slug] });
+      await purgePublicHtmlCache(c.env, { slugs: [existingPage.slug, nextSlug] });
       await invalidatePublicApiCache(c.env as any, "pages:");
+      await kernelHooks.doAction("page:after_update", {
+        id,
+        slug: nextSlug,
+        title: body.title ?? existingPage.title,
+        type: "page",
+        status: body.status ?? existingPage.status,
+        authorId: actor?.id,
+      });
       return c.json({ success: true });
     }
 
-    const existingPost = await db.select({ slug: posts.slug }).from(posts).where(eq(posts.id, id)).get();
+    const existingPost = await db.select().from(posts).where(eq(posts.id, id)).get();
+    if (!existingPost) {
+      return c.json({ success: false, error: "Post not found" }, 404);
+    }
+    const nextSlug = body.slug !== undefined ? body.slug : existingPost.slug;
+    const nextTags = body.tags !== undefined ? String(body.tags || "") : String(existingPost.tags || "");
+    const nextStatus = body.status !== undefined ? body.status : existingPost.status;
     await db
       .update(posts)
       .set({
-        title: body.title,
-        slug: body.slug,
-        body: body.body,
-        status: body.status,
-        category: body.category,
-        tags: body.tags,
-        featuredImage: body.featured_image || "",
+        title: body.title !== undefined ? body.title : existingPost.title,
+        slug: nextSlug,
+        body: body.body !== undefined ? body.body : existingPost.body,
+        status: nextStatus,
+        category: body.category !== undefined ? body.category : existingPost.category,
+        tags: nextTags,
+        featuredImage: body.featured_image !== undefined ? body.featured_image : existingPost.featuredImage || "",
         updatedAt: nowIso,
       })
       .where(eq(posts.id, id))
       .run();
-    await purgePublicHtmlCache(c.env, { slugs: [existingPost?.slug, body.slug] });
+    await syncContentPostTags(c.env.DB, id, nextTags);
+    await purgePublicHtmlCache(c.env, { slugs: [existingPost.slug, nextSlug] });
+    clearSearchRamCache();
+    clearTagRamCache();
     await invalidatePublicApiCache(c.env as any, "posts:");
+    const hookPayload = {
+      id,
+      slug: nextSlug || undefined,
+      title: body.title ?? existingPost.title ?? undefined,
+      type: "post",
+      status: nextStatus || undefined,
+      authorId: actor?.id,
+    };
+    await kernelHooks.doAction("content:after_update", hookPayload);
+    if (existingPost.status !== "publish" && nextStatus === "publish") {
+      await kernelHooks.doAction("content:after_publish", hookPayload);
+    }
     return c.json({ success: true });
   } catch (e: any) {
     return c.json({ success: false, error: e.message }, 500);

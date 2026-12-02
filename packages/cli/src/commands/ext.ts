@@ -39,6 +39,15 @@ export interface ExtensionInstallResult {
   readonly errorMessage?: string;
 }
 
+function escapeCliHtml(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function buildSynthesizedBundleFiles(item: {
   id: string;
   name: string;
@@ -63,15 +72,23 @@ function buildSynthesizedBundleFiles(item: {
         ) + "\n",
       "index.ts": `import type { ThemeContext, ThemeStructure } from "../types";
 
+const esc = (v: unknown) =>
+  String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 const ExtensionTheme: ThemeStructure = {
   name: ${JSON.stringify(item.name)},
   version: ${JSON.stringify(item.version)},
   author: ${JSON.stringify(item.author)},
   renderHome(ctx: ThemeContext): string {
-    return \`<!doctype html><html lang="id"><body style="background:var(--bg-canvas);color:var(--text-primary);"><h1>\${ctx?.site?.title || ${JSON.stringify(item.name)}}</h1></body></html>\`;
+    return \`<!doctype html><html lang="id"><body style="background:var(--bg-canvas);color:var(--text-primary);"><h1>\${esc(ctx?.site?.title || ${JSON.stringify(item.name)})}</h1></body></html>\`;
   },
   renderSingle(ctx: ThemeContext): string {
-    return \`<!doctype html><html lang="id"><body style="background:var(--bg-canvas);color:var(--text-primary);"><article><h1>\${String(ctx?.data?.title || "")}</h1></article></body></html>\`;
+    return \`<!doctype html><html lang="id"><body style="background:var(--bg-canvas);color:var(--text-primary);"><article><h1>\${esc(ctx?.data?.title || "")}</h1></article></body></html>\`;
   },
   renderPage(ctx: ThemeContext): string {
     return this.renderSingle(ctx);
@@ -110,7 +127,7 @@ router.get("/status", c =>
   c.json({ ok: true, plugin: ${JSON.stringify(item.id)}, version: ${JSON.stringify(item.version)} })
 );
 `,
-    "view.ts": `export const viewHtml = \`<div id="view-plugin-${item.id}" style="background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:16px;padding:24px;color:var(--text-primary);"><h2 style="margin:0 0 8px 0;">${item.name}</h2><p style="margin:0;color:var(--text-secondary);">${item.description}</p></div>\`;\n`,
+    "view.ts": `export const viewHtml = \`<div id="view-plugin-${escapeCliHtml(item.id)}" style="background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:16px;padding:24px;color:var(--text-primary);"><h2 style="margin:0 0 8px 0;">${escapeCliHtml(item.name)}</h2><p style="margin:0;color:var(--text-secondary);">${escapeCliHtml(item.description)}</p></div>\`;\n`,
     "index.ts": `import type { Hono } from "hono";
 import type { Bindings } from "../../types";
 import { registerPluginMenu, registerPluginView } from "../../registry/admin-menu";

@@ -12,6 +12,22 @@ import type {
   PostsResponse,
 } from "./types";
 
+function normalizePostItem(raw: any): PostItem {
+  if (!raw || typeof raw !== "object") return raw;
+  const createdAt = raw.createdAt ?? raw.created_at ?? "";
+  const updatedAt = raw.updatedAt ?? raw.updated_at ?? createdAt;
+  const featuredImage = raw.featuredImage ?? raw.featured_image ?? "";
+  return {
+    ...raw,
+    createdAt,
+    created_at: createdAt,
+    updatedAt,
+    updated_at: updatedAt,
+    featuredImage,
+    featured_image: featuredImage,
+  } as PostItem;
+}
+
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 
 export class CmsMuApiError extends Error {
@@ -252,15 +268,16 @@ export class CmsMuClient {
         : `/api/public/posts${query ? `?${query}` : ""}`;
 
       const raw = await this.request<any>(endpoint);
-      const items = (raw.items || raw.data || []) as PostItem[];
+      const rawItems = Array.isArray(raw) ? raw : raw?.items || raw?.data || [];
+      const items = (Array.isArray(rawItems) ? rawItems : []).map(normalizePostItem);
       return {
-        success: raw.success ?? true,
+        success: Array.isArray(raw) ? true : (raw?.success ?? true),
         data: items,
         items,
-        hasNextPage: raw.hasNextPage,
-        total: raw.total ?? (raw.meta ? raw.meta.total : undefined),
-        page: raw.page ?? (raw.meta ? raw.meta.page : undefined),
-        limit: raw.limit ?? (raw.meta ? raw.meta.limit : undefined),
+        hasNextPage: Array.isArray(raw) ? undefined : raw?.hasNextPage,
+        total: Array.isArray(raw) ? items.length : (raw?.total ?? (raw?.meta ? raw.meta.total : undefined)),
+        page: Array.isArray(raw) ? options.page : (raw?.page ?? (raw?.meta ? raw.meta.page : undefined)),
+        limit: Array.isArray(raw) ? options.limit : (raw?.limit ?? (raw?.meta ? raw.meta.limit : undefined)),
       };
     },
 
@@ -277,9 +294,9 @@ export class CmsMuClient {
         : `/api/public/posts/${encodeURIComponent(slug)}${query ? `?${query}` : ""}`;
 
       const raw = await this.request<any>(endpoint);
-      const postData = (raw.data || raw.item || raw) as PostItem;
+      const postData = normalizePostItem(raw?.data || raw?.item || raw);
       return {
-        success: raw.success ?? true,
+        success: raw?.success ?? true,
         data: postData,
       };
     },

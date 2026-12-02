@@ -20,8 +20,9 @@ settings.get("/", async c => {
     const db = getDb(c.env.DB);
     const results = await db.select().from(settingsTable).limit(200);
 
-    // Hanya redaksi kredensial rahasia (biarkan sso_client_id publik OAuth 2.0 tetap terbaca oleh tombol SSO login)
-    const sensitivePattern = /(secret|token|password|private_key|api_key|webhook|cf_api|sso_client_secret)/i;
+    // Hanya redaksi kredensial & konfigurasi internal sensitif (biarkan sso_client_id publik OAuth 2.0 tetap terbaca oleh tombol SSO login)
+    const sensitivePattern =
+      /(secret|token|password|private_key|api_key|webhook|cf_api|sso_client_secret|deploy_hook|access_key|admin_email|ga_client|ga_private|ga4_|extensions_registry)/i;
     const data: Record<string, string> = {};
 
     if (results) {
@@ -68,7 +69,10 @@ settings.get("/admin", requireMinRole("admin"), async c => {
 // 3. SAVE SETTINGS (RBAC: Minimal Admin)
 settings.post("/", requireMinRole("admin"), async c => {
   try {
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "Payload JSON settings tidak valid" }, 400);
+    }
 
     const db = getDb(c.env.DB);
     const batchData: { key: string; value: string }[] = [];

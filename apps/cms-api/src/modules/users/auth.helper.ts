@@ -36,19 +36,28 @@ export function getJwtSecret(env?: any): string {
     env?.JWT_SECRET ||
     (globalThis as any).process?.env?.JWT_SECRET;
 
+  const requireStrict =
+    String(env?.CMSMU_STRICT_SECRETS || env?.REQUIRE_JWT_SECRET || "")
+      .toLowerCase() === "true";
+
   if (!secret || typeof secret !== "string" || secret.trim() === "") {
+    if (requireStrict) {
+      throw new Error(
+        "[SECURITY_MISSING_JWT_SECRET] Variabel JWT_SECRET wajib dikonfigurasi pada mode produksi ketat."
+      );
+    }
     console.warn(
-      "⚠️ [SECURITY WARNING] Variabel JWT_SECRET belum dikonfigurasi di Cloudflare! Menggunakan DEFAULT_JWT_SECRET."
+      "⚠️ [SECURITY WARNING] Variabel JWT_SECRET belum dikonfigurasi di Cloudflare! Menggunakan DEFAULT_JWT_SECRET (segera set secret JWT_SECRET minimal 32 karakter acak)."
     );
     return DEFAULT_JWT_SECRET;
   }
 
   const cleanSecret = secret.trim();
-  if (PROHIBITED_WEAK_SECRETS.has(cleanSecret)) {
+  if (PROHIBITED_WEAK_SECRETS.has(cleanSecret) || cleanSecret.length < 16) {
     const isTest = (globalThis as any).process?.env?.NODE_ENV === "test";
     if (!isTest) {
       throw new Error(
-        "[SECURITY_WEAK_SECRET] Variabel JWT_SECRET menggunakan nilai default publik yang tidak aman!"
+        "[SECURITY_WEAK_SECRET] Variabel JWT_SECRET menggunakan nilai lemah atau default publik yang tidak aman!"
       );
     }
   }
@@ -101,8 +110,12 @@ export async function sha256(
  */
 export async function hashPasswordPbkdf2(
   password: string,
-  saltHex?: string
+  saltHex?: string,
+  iterations: number = ITERATIONS
 ): Promise<string> {
+  const safeIters = Number.isInteger(iterations)
+    ? Math.min(Math.max(iterations, 10_000), 500_000)
+    : ITERATIONS;
   const salt = saltHex
     ? hexToBytes(saltHex)
     : crypto.getRandomValues(new Uint8Array(16));
@@ -118,7 +131,7 @@ export async function hashPasswordPbkdf2(
     {
       name: "PBKDF2",
       salt: salt as BufferSource,
-      iterations: ITERATIONS,
+      iterations: safeIters,
       hash: "SHA-256",
     },
     keyMaterial,
@@ -126,14 +139,14 @@ export async function hashPasswordPbkdf2(
   );
   const hashHex = bytesToHex(new Uint8Array(derivedBits));
   const currentSaltHex = bytesToHex(salt);
-  return `pbkdf2$sha256$${ITERATIONS}$${currentSaltHex}$${hashHex}`;
+  return `pbkdf2$sha256$${safeIters}$${currentSaltHex}$${hashHex}`;
 }
 
 /**
  * Verifikasi password dengan dukungan migrasi transparan:
- * - PBKDF2 (format modern)
+ * - PBKDF2 (format modern, menghormati jumlah iterasi tersimpan)
  * - SHA-256 (format lama -> tandai needsRehash)
- * - Plaintext warisan (format seed sangat lama -> tandai needsRehash)
+ * - Plaintext warisan (HANYA untuk string non-hash — Anti Pass-the-Hash!)
  */
 export async function verifyPassword(
   password: string,
@@ -148,21 +161,30 @@ export async function verifyPassword(
       const iters = parseInt(parts[2], 10);
       const saltHex = parts[3];
       const expectedHashHex = parts[4];
-      const actualFull = await hashPasswordPbkdf2(password, saltHex);
+      if (!Number.isInteger(iters) || iters < 10_000 || !saltHex || !expectedHashHex) {
+        return { valid: false, needsRehash: false };
+      }
+      const actualFull = await hashPasswordPbkdf2(password, saltHex, iters);
       const actualHashHex = actualFull.split("$")[4];
       const valid = timingSafeEqual(expectedHashHex, actualHashHex);
       const needsRehash = iters < ITERATIONS;
       return { valid, needsRehash };
     }
+    return { valid: false, needsRehash: false };
   }
 
-  // 2. Format SHA-256 Lama
-  const legacyHashed = await sha256(password);
-  if (timingSafeEqual(legacyHashed, storedHash)) {
-    return { valid: true, needsRehash: true };
+  // 2. Format SHA-256 Lama (64 hex chars)
+  const isSha256Hex = /^[a-f0-9]{64}$/i.test(storedHash);
+  if (isSha256Hex) {
+    const legacyHashed = await sha256(password);
+    if (timingSafeEqual(legacyHashed.toLowerCase(), storedHash.toLowerCase())) {
+      return { valid: true, needsRehash: true };
+    }
+    // Anti Pass-the-Hash: JANGAN lanjut ke plaintext check untuk stored SHA-256 hash!
+    return { valid: false, needsRehash: false };
   }
 
-  // 3. Fallback Plaintext Warisan
+  // 3. Fallback Plaintext Warisan (HANYA untuk non-hash seed sangat lama)
   if (timingSafeEqual(storedHash, password)) {
     return { valid: true, needsRehash: true };
   }

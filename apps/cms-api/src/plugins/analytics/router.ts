@@ -6,7 +6,7 @@
 
 import { Hono } from "hono";
 import type { Bindings } from "../../types";
-import statsRouter from "../../modules/stats/stats.router";
+import statsRouter, { clearStatsMemoryCaches } from "../../modules/stats/stats.router";
 import { requireMinRole } from "../../middleware/rbac";
 
 export const analyticsPluginRouter = new Hono<{
@@ -79,7 +79,10 @@ analyticsPluginRouter.post("/settings", requireMinRole("admin"), async c => {
   }
 
   try {
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
     const upsertStmt = env.DB.prepare(
       `INSERT INTO options (key, value) VALUES (?, ?) 
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -124,13 +127,16 @@ analyticsPluginRouter.post("/settings", requireMinRole("admin"), async c => {
 
     await Promise.all(updates);
 
-    // Hapus cache KV jika tersedia agar setting langsung aktif seketika
+    // Bersihkan RAM & KV cache agar kredensial & data baru langsung aktif seketika
+    clearStatsMemoryCaches();
     const kv = env.CACHE || env.cmsmu_cache || env.SESSION;
     if (kv && typeof kv.delete === "function") {
       await Promise.allSettled([
         kv.delete("cmsmu:stats:ga4"),
         kv.delete("cmsmu:stats:cloudflare"),
+        kv.delete("cmsmu:stats:history"),
         kv.delete("cmsmu:stats:history:ga4"),
+        kv.delete("cmsmu:stats:realtime"),
       ]);
     }
 

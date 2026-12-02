@@ -209,7 +209,7 @@ if (typeof window !== 'undefined') {
 
             async detectMode() {
                 try {
-                    const res = await fetch('/api/addons/ota/mode');
+                    const res = await window.cmsApi.get('/api/addons/ota/mode');
                     if (res.ok) {
                         const json = await res.json();
                         this.isHub = !!json.data?.isHub;
@@ -496,7 +496,7 @@ if (typeof window !== 'undefined') {
             async loadGitStatus(showToast = false) {
                 this.isLoadingGit = true;
                 try {
-                    const res = await fetch('/api/addons/ota/git-status');
+                    const res = await window.cmsApi.get('/api/addons/ota/git-status');
                     if (res.ok) {
                         const json = await res.json();
                         this.gitStatus = json.data;
@@ -556,7 +556,7 @@ if (typeof window !== 'undefined') {
 
             async loadConfig() {
                 try {
-                    const res = await fetch('/api/addons/ota/config');
+                    const res = await window.cmsApi.get('/api/addons/ota/config');
                     if (res.ok) {
                         const json = await res.json();
                         if (json.data && json.data.auto_update !== undefined) {

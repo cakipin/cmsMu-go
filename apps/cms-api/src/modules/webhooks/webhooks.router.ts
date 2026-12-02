@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { getDb, settings as settingsTable, users as usersTable, posts as postsTable } from "@cmsmu/db";
+import { assertSafeWebhookTargetUrl, timingSafeEqualString } from "@cmsmu/core";
 import { eq, or, sql } from "drizzle-orm";
 import { adminOnlyMiddleware } from "../../middleware/auth";
 import { nusaHooks } from "../../core/hooks";
+import { cleanArticleContent } from "../../themes/default/utils";
 
 type Bindings = {
   DB: D1Database;
@@ -28,8 +30,11 @@ export async function computeHmacSha256(
   secret: string,
   payloadString: string
 ): Promise<string> {
+  if (!secret) {
+    throw new Error("Webhook HMAC secret wajib diisi.");
+  }
   const encoder = new TextEncoder();
-  const keyData = encoder.encode(secret || "cmsmu-default-webhook-secret");
+  const keyData = encoder.encode(secret);
   const msgData = encoder.encode(payloadString);
 
   const cryptoKey = await crypto.subtle.importKey(
@@ -126,21 +131,26 @@ export async function dispatchOutgoingWebhook(
   let delivered = 0;
 
   await Promise.all(
-    activeMatching.map(async ep => {
+    activeMatching.slice(0, 20).map(async ep => {
       try {
-        const secretToUse =
-          ep.secret || env.WEBHOOK_SECRET || "cmsmu-webhook-secret";
-        const signature = await computeHmacSha256(secretToUse, bodyPayload);
+        assertSafeWebhookTargetUrl(ep.url);
+        const secretToUse = ep.secret || env.WEBHOOK_SECRET || "";
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          "User-Agent": "cmsMu-Webhook-Dispatcher/1.0",
+          "X-CMSMu-Event": event,
+          "X-CMSMu-Timestamp": timestamp,
+        };
+        if (secretToUse) {
+          const signature = await computeHmacSha256(secretToUse, bodyPayload);
+          headers["X-CMSMu-Signature"] = `sha256=${signature}`;
+        }
 
         const res = await fetch(ep.url, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "User-Agent": "cmsMu-Webhook-Dispatcher/1.0",
-            "X-CMSMu-Event": event,
-            "X-CMSMu-Timestamp": timestamp,
-            "X-CMSMu-Signature": `sha256=${signature}`,
-          },
+          redirect: "error",
+          signal: AbortSignal.timeout(8000),
+          headers,
           body: bodyPayload,
         });
 
@@ -208,22 +218,64 @@ webhooksRouter.post("/", adminOnlyMiddleware, async c => {
   try {
     if (!c.env.DB) return c.json({ error: "Database tidak terhubung" }, 500);
     const db = getDb(c.env.DB);
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
 
     const current = await getWebhooksConfig(db);
     let endpoints = current.endpoints;
 
-    // Jika body mengirim array `endpoints` secara langsung, simpan seluruhnya
+    // Jika body mengirim array `endpoints` secara langsung, validasi tiap URL (Anti-SSRF) dan batasi maks 50
     if (Array.isArray(body.endpoints)) {
-      endpoints = body.endpoints;
+      const validated: WebhookEndpointConfig[] = [];
+      for (const rawEp of body.endpoints.slice(0, 50)) {
+        if (!rawEp || typeof rawEp !== "object" || !rawEp.url) continue;
+        const cleanUrl = String(rawEp.url).trim();
+        try {
+          assertSafeWebhookTargetUrl(cleanUrl);
+        } catch (ssrfErr: any) {
+          return c.json(
+            {
+              success: false,
+              error: ssrfErr?.message || `URL webhook '${cleanUrl}' ditolak oleh SSRF Guard.`,
+            },
+            400
+          );
+        }
+        validated.push({
+          id: String(rawEp.id || "wh_" + Date.now() + "_" + validated.length),
+          name: String(rawEp.name || "External Webhook").trim().slice(0, 120),
+          url: cleanUrl,
+          secret: String(rawEp.secret || "").trim(),
+          events: Array.isArray(rawEp.events)
+            ? rawEp.events.map(String).slice(0, 20)
+            : [String(rawEp.events || "*")],
+          active: rawEp.active !== undefined ? Boolean(rawEp.active) : true,
+          createdAt: String(rawEp.createdAt || new Date().toISOString()),
+        });
+      }
+      endpoints = validated;
     } else if (body.url) {
+      const cleanUrl = String(body.url).trim();
+      try {
+        assertSafeWebhookTargetUrl(cleanUrl);
+      } catch (ssrfErr: any) {
+        return c.json(
+          {
+            success: false,
+            error: ssrfErr?.message || "URL webhook ditolak oleh SSRF Guard.",
+          },
+          400
+        );
+      }
       const newEp: WebhookEndpointConfig = {
         id: body.id || "wh_" + Date.now(),
-        name: String(body.name || "External Webhook").trim(),
-        url: String(body.url).trim(),
+        name: String(body.name || "External Webhook").trim().slice(0, 120),
+        url: cleanUrl,
         secret: String(body.secret || "").trim(),
         events: Array.isArray(body.events)
-          ? body.events
+          ? body.events.map(String).slice(0, 20)
           : [String(body.events || "*")],
         active: body.active !== undefined ? Boolean(body.active) : true,
         createdAt: new Date().toISOString(),
@@ -232,7 +284,7 @@ webhooksRouter.post("/", adminOnlyMiddleware, async c => {
       if (existingIdx >= 0) {
         endpoints[existingIdx] = newEp;
       } else {
-        endpoints.push(newEp);
+        endpoints = [...endpoints, newEp].slice(0, 50);
       }
     }
 
@@ -343,31 +395,46 @@ webhooksRouter.post("/incoming/:provider", async c => {
 
     const db = getDb(c.env.DB);
     const { incomingSecret } = await getWebhooksConfig(db);
-    const expectedSecret = incomingSecret || c.env.WEBHOOK_SECRET || "";
+    const expectedSecret = (incomingSecret || c.env.WEBHOOK_SECRET || "").trim();
 
-    // Verifikasi Signature / Secret jika secret telah diatur di database atau environment
-    if (expectedSecret) {
-      const headerSig = (
-        c.req.header("X-CMSMu-Signature") ||
-        c.req.header("X-Hub-Signature-256") ||
-        c.req.header("X-Webhook-Token") ||
-        c.req.header("X-Callback-Token") ||
-        ""
-      ).replace(/^sha256=/i, "");
+    // 🛡️ FAIL-CLOSED MUTLAK: Tolak seluruh incoming webhook jika secret belum dikonfigurasi
+    if (!expectedSecret) {
+      return c.json(
+        {
+          success: false,
+          error:
+            "Incoming webhook dinonaktifkan: WEBHOOK_SECRET / webhook_incoming_secret belum dikonfigurasi.",
+        },
+        503
+      );
+    }
 
-      const computedHmac = await computeHmacSha256(expectedSecret, rawBody);
-      const isDirectTokenMatch = headerSig === expectedSecret;
-      const isHmacMatch = headerSig.toLowerCase() === computedHmac.toLowerCase();
+    const headerSig = (
+      c.req.header("X-CMSMu-Signature") ||
+      c.req.header("X-Hub-Signature-256") ||
+      c.req.header("X-Webhook-Token") ||
+      c.req.header("X-Callback-Token") ||
+      ""
+    )
+      .trim()
+      .replace(/^sha256=/i, "");
 
-      if (!headerSig || (!isDirectTokenMatch && !isHmacMatch)) {
-        return c.json(
-          {
-            success: false,
-            error: "Invalid webhook signature or token",
-          },
-          401
-        );
-      }
+    const computedHmac = await computeHmacSha256(expectedSecret, rawBody);
+    const isHmacMatch = timingSafeEqualString(
+      headerSig.toLowerCase(),
+      computedHmac.toLowerCase()
+    );
+    const isXenditTokenMatch =
+      provider === "xendit" && timingSafeEqualString(headerSig, expectedSecret);
+
+    if (!headerSig || (!isHmacMatch && !isXenditTokenMatch)) {
+      return c.json(
+        {
+          success: false,
+          error: "Invalid webhook signature or token",
+        },
+        401
+      );
     }
 
     const action = String(
@@ -375,6 +442,12 @@ webhooksRouter.post("/incoming/:provider", async c => {
     ).toLowerCase();
 
     // A. Built-in Action 1: Auto Upgrade Role / Kuota Berlangganan User (Misal dari Payment Gateway)
+    // 🛡️ Anti-Privilege Escalation: Hanya boleh mengubah ke role non-staff (allowlist ketat)
+    const ALLOWED_WEBHOOK_UPGRADE_ROLES = new Set([
+      "subscriber",
+      "subscriber_pro",
+      "pro",
+    ]);
     if (
       action === "user.upgrade_role" ||
       action === "subscription.activated" ||
@@ -390,15 +463,23 @@ webhooksRouter.post("/incoming/:provider", async c => {
       )
         .trim()
         .toLowerCase();
-      const newRole = String(
+      const requestedRole = String(
         payload.role || payload.data?.role || "subscriber_pro"
-      );
-      const durationDays = Number(
+      )
+        .trim()
+        .toLowerCase();
+      const newRole = ALLOWED_WEBHOOK_UPGRADE_ROLES.has(requestedRole)
+        ? requestedRole
+        : "subscriber_pro";
+      const rawDuration = Number(
         payload.duration_days || payload.data?.duration_days || 30
       );
+      const durationDays = Number.isFinite(rawDuration)
+        ? Math.min(Math.max(Math.floor(rawDuration), 1), 3650)
+        : 30;
       const customPlan = String(
         payload.subscription_plan || payload.data?.subscription_plan || "1_bulan"
-      );
+      ).slice(0, 64);
 
       if (targetEmail || targetUsername) {
         const expDate = new Date(
@@ -406,7 +487,7 @@ webhooksRouter.post("/incoming/:provider", async c => {
         ).toISOString();
 
         const userRecord = await db
-          .select({ id: usersTable.id })
+          .select({ id: usersTable.id, role: usersTable.role })
           .from(usersTable)
           .where(
             targetEmail
@@ -415,7 +496,12 @@ webhooksRouter.post("/incoming/:provider", async c => {
           )
           .get();
 
-        if (userRecord) {
+        // Jangan pernah downgrade/overwrite akun staff (superadmin/admin/editor/author) lewat webhook payment
+        const currentRoleLower = String(userRecord?.role || "").toLowerCase();
+        const isStaffAccount = ["superadmin", "admin", "editor", "author"].includes(
+          currentRoleLower
+        );
+        if (userRecord && !isStaffAccount) {
           await db
             .update(usersTable)
             .set({
@@ -429,10 +515,10 @@ webhooksRouter.post("/incoming/:provider", async c => {
       }
     }
 
-    // B. Built-in Action 2: Automasi Ingest Artikel Draft/Publish (n8n / Zapier / External CMS)
+    // B. Built-in Action 2: Automasi Ingest Artikel (Wajib masuk sebagai 'draft' & HTML disanitasi)
     if (action === "post.ingest" || action === "post.create") {
       const postData = payload.data || payload;
-      const title = String(postData.title || "").trim();
+      const title = String(postData.title || "").trim().slice(0, 240);
       if (title) {
         const slug =
           String(postData.slug || "")
@@ -447,18 +533,22 @@ webhooksRouter.post("/incoming/:provider", async c => {
             "-" +
             Date.now().toString(36);
 
+        const safeBody = cleanArticleContent(
+          String(postData.body || postData.content || "<p></p>").slice(0, 200_000)
+        );
+
         await db
           .insert(postsTable)
           .values({
             title,
             slug,
-            body: String(postData.body || postData.content || "<p></p>"),
-            excerpt: String(postData.excerpt || ""),
-            category: String(postData.category || "Uncategorized"),
-            tags: String(postData.tags || ""),
-            status: postData.status === "publish" ? "publish" : "draft",
-            featuredImage: String(postData.featured_image || ""),
-            author: String(postData.author || provider.toUpperCase()),
+            body: safeBody,
+            excerpt: String(postData.excerpt || "").slice(0, 500),
+            category: String(postData.category || "Uncategorized").slice(0, 80),
+            tags: String(postData.tags || "").slice(0, 300),
+            status: "draft",
+            featuredImage: String(postData.featured_image || "").slice(0, 500),
+            author: String(postData.author || provider.toUpperCase()).slice(0, 100),
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           })

@@ -8,6 +8,14 @@ import { invalidatePublicApiCache } from "../public/public-api.router";
 
 const menusRouter = new Hono<{ Bindings: any }>();
 
+function isSafeMenuUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return true;
+  if (/^(https?:|mailto:|tel:)/i.test(trimmed)) return true;
+  return false;
+}
+
 async function purgeMenuCaches(env: any) {
   await purgePublicHtmlCache(env);
   await invalidatePublicApiCache(env, "meta:menus");
@@ -39,11 +47,20 @@ menusRouter.get("/", async c => {
 // 2. ADD / CREATE MENU (RBAC: Minimal Editor)
 menusRouter.post("/", requireMinRole("editor"), async c => {
   try {
-    const body = await c.req.json();
-    const label = String(body.label || "").trim();
-    const url = String(body.url || "").trim();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
+    const label = String(body.label || "").trim().slice(0, 120);
+    const url = String(body.url || "").trim().slice(0, 500);
     if (!label || !url) {
       return c.json({ success: false, error: "Label dan URL menu wajib diisi" }, 400);
+    }
+    if (!isSafeMenuUrl(url)) {
+      return c.json(
+        { success: false, error: "Protokol URL menu tidak diizinkan (gunakan /, #, https://, http://, mailto:, atau tel:)" },
+        400
+      );
     }
 
     const db = getDb(c.env.DB);
@@ -75,7 +92,10 @@ menusRouter.post("/", requireMinRole("editor"), async c => {
 menusRouter.put("/:id", requireMinRole("editor"), async c => {
   try {
     const id = String(c.req.param("id") || "").trim();
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
     const db = getDb(c.env.DB);
 
     const targetId = id || String(body.id || "").trim();
@@ -94,11 +114,39 @@ menusRouter.put("/:id", requireMinRole("editor"), async c => {
     if (cleanParentId === targetId) {
       return c.json({ success: false, error: "Menu tidak boleh menjadi induk dirinya sendiri" }, 400);
     }
+    if (cleanParentId) {
+      const allMenus = await db
+        .select({ id: menus.id, parentId: menus.parentId })
+        .from(menus)
+        .limit(200);
+      const parentMap = new Map<string, string | null>();
+      for (const m of allMenus || []) {
+        parentMap.set(String(m.id), m.parentId ? String(m.parentId) : null);
+      }
+      const visited = new Set<string>([targetId]);
+      let cursor: string | null = cleanParentId;
+      while (cursor) {
+        if (visited.has(cursor)) {
+          return c.json(
+            { success: false, error: "Hierarki menu tidak valid (terdeteksi siklus induk-anak)" },
+            400
+          );
+        }
+        visited.add(cursor);
+        cursor = parentMap.get(cursor) ?? null;
+      }
+    }
 
-    const label = body.label !== undefined ? String(body.label).trim() : existing.label;
-    const url = body.url !== undefined ? String(body.url).trim() : existing.url;
+    const label = body.label !== undefined ? String(body.label).trim().slice(0, 120) : existing.label;
+    const url = body.url !== undefined ? String(body.url).trim().slice(0, 500) : existing.url;
     if (!label || !url) {
       return c.json({ success: false, error: "Label dan URL menu tidak boleh kosong" }, 400);
+    }
+    if (!isSafeMenuUrl(url)) {
+      return c.json(
+        { success: false, error: "Protokol URL menu tidak diizinkan (gunakan /, #, https://, http://, mailto:, atau tel:)" },
+        400
+      );
     }
 
     const orderNum = Number(

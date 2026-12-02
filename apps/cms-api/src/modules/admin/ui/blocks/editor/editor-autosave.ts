@@ -11,6 +11,16 @@ window.__CMS_AUTOSAVE = {
     timer: null,
     serverInterval: null,
 
+    makeSafeSlug: function(str) {
+        if (!str) return '';
+        return String(str)
+            .toLowerCase()
+            .trim()
+            .replace(/['’‘]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+    },
+
     getDraftKey: function(id) {
         return 'sa_cms_draft_' + (id || 'new');
     },
@@ -152,7 +162,7 @@ window.__CMS_AUTOSAVE = {
     },
 
     trigger: function(ctx) {
-        if (!ctx) return;
+        if (!ctx || !ctx.form) return;
         ctx.autoSaveStatus = 'unsaved';
 
         var self = this;
@@ -166,9 +176,16 @@ window.__CMS_AUTOSAVE = {
     },
 
     syncServerIfDraft: async function(ctx) {
-        if (!ctx || ctx.isSaving || ctx.isAutoSaving) return;
-        if (ctx.form.status && ctx.form.status !== 'draft') return;
-        if (!ctx.form.title && !ctx.form.body) return;
+        if (!ctx || !ctx.form || ctx.isSaving || ctx.isAutoSaving) return false;
+        // Untuk artikel yang sudah diterbitkan (editingId ada & status bukan draft),
+        // cukup backup localStorage agar tidak menurunkan status tayang publik ke draft.
+        if (ctx.editingId && ctx.form.status && ctx.form.status !== 'draft') {
+            ctx.autoSaveStatus = 'saved';
+            return true;
+        }
+        var titleVal = (ctx.form.title || '').trim();
+        var bodyVal = (ctx.form.body || '').replace(/<[^>]+>/g, '').trim();
+        if (!titleVal && !bodyVal) return false;
 
         try {
             ctx.isAutoSaving = true;
@@ -176,11 +193,18 @@ window.__CMS_AUTOSAVE = {
 
             var method = ctx.editingId ? 'PUT' : 'POST';
             var url = ctx.editingId ? ('/api/posts/' + ctx.editingId) : '/api/posts';
+            var slugFn = (typeof ctx.sanitizeSlug === 'function')
+                ? function(s) { return ctx.sanitizeSlug(s); }
+                : this.makeSafeSlug;
+            var computedSlug = slugFn(ctx.form.slug || titleVal) || ('draft-' + Date.now());
+            if (!ctx.form.slug) {
+                ctx.form.slug = computedSlug;
+            }
 
             var payload = {
                 id: ctx.editingId || undefined,
-                title: ctx.form.title || 'Draf Tanpa Judul',
-                slug: ctx.form.slug || (ctx.form.title ? ctx.sanitizeSlug(ctx.form.title) : ('draft-' + Date.now())),
+                title: titleVal || 'Draf Tanpa Judul',
+                slug: computedSlug,
                 body: ctx.form.body || '',
                 excerpt: ctx.form.excerpt || '',
                 meta_title: ctx.form.meta_title || '',
@@ -190,9 +214,19 @@ window.__CMS_AUTOSAVE = {
                 category: ctx.form.category || 'Berita',
                 tags: ctx.form.tags || '',
                 featured_image: ctx.form.featured_image || '',
+                featured_image_caption: ctx.form.featured_image_caption || '',
+                featured_image_alt: ctx.form.featured_image_alt || '',
+                is_premium: Boolean(ctx.form.is_premium),
+                allow_comments: (ctx.form.allow_comments === 0 || ctx.form.allow_comments === false || ctx.form.allow_comments === '0') ? 0 : 1,
                 type: ctx.form.type || 'post',
                 video_url: ctx.form.video_url || ''
             };
+            if (ctx.form.date) {
+                var parsedDt = new Date(ctx.form.date);
+                if (!isNaN(parsedDt.getTime())) {
+                    payload.created_at = parsedDt.toISOString();
+                }
+            }
 
             var res = window.cmsApi
                 ? await window.cmsApi.request(url, {
@@ -207,40 +241,58 @@ window.__CMS_AUTOSAVE = {
                 });
 
             if (res.ok) {
-                var r = await res.json();
+                var r = await res.json().catch(function() { return {}; });
                 var newId = r.id || ctx.editingId;
+                if (r.slug) ctx.form.slug = r.slug;
+                if (r.status) ctx.form.status = r.status;
+                else if (!ctx.editingId) ctx.form.status = 'draft';
+
                 if (newId && !ctx.editingId) {
                     ctx.editingId = newId;
                     if (typeof window !== 'undefined') {
                         window.editingId = newId;
                         if (window.history && window.history.replaceState) {
-                            window.history.replaceState(null, '', '#edit-' + newId);
+                            window.history.replaceState(null, '', '/admin/posts?editId=' + newId + '&editType=post');
                         }
                     }
                     this.clearLocal('new');
                 }
+                this.clearLocal(newId || ctx.editingId);
                 var now = new Date();
                 ctx.lastSavedTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                 ctx.autoSaveStatus = 'saved';
+                return true;
+            } else {
+                var errJson = await res.json().catch(function() { return {}; });
+                console.warn('[AutoSave Server Sync Rejected]', res.status, errJson.error || '');
+                ctx.autoSaveStatus = 'error';
+                return false;
             }
         } catch (e) {
             console.warn('[AutoSave Server Sync Error]', e);
+            ctx.autoSaveStatus = 'error';
+            return false;
         } finally {
             ctx.isAutoSaving = false;
         }
     },
 
     saveDraftManual: async function(ctx) {
-        if (!ctx) return;
+        if (!ctx) return false;
         ctx.form.status = 'draft';
         if (typeof window !== 'undefined' && window.showToast) {
             window.showToast('Menyimpan draf ke server...', 'info');
         }
-        await ctx.save();
-        this.clearLocal(ctx.editingId);
-        var now = new Date();
-        ctx.lastSavedTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        ctx.autoSaveStatus = 'saved';
+        var ok = await ctx.save('draft');
+        if (ok !== false) {
+            this.clearLocal(ctx.editingId);
+            var now = new Date();
+            ctx.lastSavedTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            ctx.autoSaveStatus = 'saved';
+            return true;
+        }
+        ctx.autoSaveStatus = 'error';
+        return false;
     }
 };
 `;

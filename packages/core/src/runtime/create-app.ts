@@ -82,12 +82,22 @@ const json = (payload: unknown, status = 200, headers: Record<string, string> = 
 const jsonErr = (status: number, code: string, message: string, details?: unknown) =>
   json({ success: false, error: { code, message, ...(details !== undefined ? { details } : {}) } }, status);
 
+function safeDecode(val: string): string {
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return "";
+  }
+}
+
 function extractToken(request: Request, cookieName: string): string {
   const auth = request.headers.get("Authorization");
   if (auth && auth.startsWith("Bearer ")) return auth.slice(7).trim();
   for (const part of (request.headers.get("Cookie") || "").split(";")) {
     const [k, ...rest] = part.trim().split("=");
-    if (k === cookieName || k === "cmsmu_token" || k === "labmu_token") return decodeURIComponent(rest.join("=").trim());
+    if (k === cookieName || k === "cmsmu_token" || k === "labmu_token") {
+      return safeDecode(rest.join("=").trim());
+    }
   }
   return "";
 }
@@ -100,8 +110,15 @@ function parseCollectionPath(pathname: string): { name: string; id?: string } | 
     if (pathname === prefix || pathname === `${prefix}/`) return { name: "" };
     if (pathname.startsWith(`${prefix}/`)) {
       const rest = pathname.slice(prefix.length + 1).split("/").filter(Boolean);
-      if (rest.length === 1) return { name: decodeURIComponent(rest[0]) };
-      if (rest.length === 2) return { name: decodeURIComponent(rest[0]), id: decodeURIComponent(rest[1]) };
+      if (rest.length === 1) {
+        const name = safeDecode(rest[0]);
+        return name ? { name } : null;
+      }
+      if (rest.length === 2) {
+        const name = safeDecode(rest[0]);
+        const id = safeDecode(rest[1]);
+        return name && id ? { name, id } : null;
+      }
     }
   }
   return null;

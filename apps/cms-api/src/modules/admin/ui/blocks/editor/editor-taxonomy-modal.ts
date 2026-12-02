@@ -1,6 +1,6 @@
 export const editorTaxonomyModal = `
     <!-- MODAL 1: KELOLA TAXONOMY (Kategori / Tag) -->
-    <div x-show="manageModalOpen" class="fixed inset-0 z-[99999] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: flex !important; justify-content: center !important; align-items: center !important;" x-cloak>
+    <div x-show="manageModalOpen" class="fixed inset-0 z-[99999] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: none;" x-cloak>
         <div class="relative w-full max-w-md max-h-[85vh] bg-white rounded-2xl flex flex-col overflow-hidden shadow-2xl m-auto" style="margin: auto !important; font-family: inherit;">
             <div style="padding:16px 20px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; background:#f8fafc;">
                 <h3 style="margin:0; font-size:15px; font-weight:700; color:#1e293b; display:flex; align-items:center; gap:8px;">
@@ -34,7 +34,7 @@ export const editorTaxonomyModal = `
     </div>
 
     <!-- MODAL 2: POPUP SISTEM BUAT KATEGORI BARU -->
-    <div x-show="showNewCategoryModal" class="fixed inset-0 z-[100000] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: flex !important; justify-content: center !important; align-items: center !important;" x-cloak>
+    <div x-show="showNewCategoryModal" class="fixed inset-0 z-[100000] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: none;" x-cloak>
         <div class="relative w-full max-w-md bg-white rounded-2xl overflow-hidden shadow-2xl m-auto" style="margin: auto !important; font-family: inherit;">
             <div style="padding:18px 24px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; background:#f8fafc;">
                 <h3 style="margin:0; font-size:16px; font-weight:700; color:#0f172a; display:flex; align-items:center; gap:8px;">
@@ -60,7 +60,7 @@ export const editorTaxonomyModal = `
     </div>
 
     <!-- MODAL 3: POPUP SISTEM RENAME TAXONOMY (Kategori / Tag) -->
-    <div x-show="showRenameModal" class="fixed inset-0 z-[100000] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: flex !important; justify-content: center !important; align-items: center !important;" x-cloak>
+    <div x-show="showRenameModal" class="fixed inset-0 z-[100000] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: none;" x-cloak>
         <div class="relative w-full max-w-md bg-white rounded-2xl overflow-hidden shadow-2xl m-auto" style="margin: auto !important; font-family: inherit;">
             <div style="padding:18px 24px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; background:#f8fafc;">
                 <h3 style="margin:0; font-size:16px; font-weight:700; color:#0f172a; display:flex; align-items:center; gap:8px;">
@@ -91,7 +91,7 @@ export const editorTaxonomyModal = `
     </div>
 
     <!-- MODAL 4: POPUP SISTEM KONFIRMASI HAPUS TAXONOMY -->
-    <div x-show="showDeleteModal" class="fixed inset-0 z-[100000] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: flex !important; justify-content: center !important; align-items: center !important;" x-cloak>
+    <div x-show="showDeleteModal" class="fixed inset-0 z-[100000] overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" style="display: none;" x-cloak>
         <div class="relative w-full max-w-md bg-white rounded-2xl overflow-hidden shadow-2xl m-auto" style="margin: auto !important; font-family: inherit;">
             <div style="padding:18px 24px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; background:#fef2f2;">
                 <h3 style="margin:0; font-size:16px; font-weight:700; color:#991b1b; display:flex; align-items:center; gap:8px;">

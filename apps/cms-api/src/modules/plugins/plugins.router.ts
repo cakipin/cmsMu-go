@@ -106,14 +106,26 @@ plugins.get("/", requireMinRole("admin"), async c => {
 // POST: Toggle Plugin Status (Activate/Deactivate - RBAC: Minimal Admin)
 plugins.post("/toggle", requireMinRole("admin"), async c => {
   try {
-    const body = await c.req.json();
-    const targetId = body.plugin_id || body.pluginId || body.id;
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, message: "Payload JSON tidak valid" }, 400);
+    }
+    const targetId = String(body.plugin_id || body.pluginId || body.id || "").trim();
     const active = body.active ? 1 : 0;
 
     if (!targetId)
       return c.json({ success: false, message: "ID Plugin kosong" }, 400);
 
     const db = getDb(c.env.DB);
+    const existing = await db
+      .select({ id: pluginsTable.id })
+      .from(pluginsTable)
+      .where(eq(pluginsTable.id, targetId))
+      .get();
+    if (!existing) {
+      return c.json({ success: false, message: `Plugin '${targetId}' tidak ditemukan` }, 404);
+    }
+
     const result = await db
       .update(pluginsTable)
       .set({ active })
@@ -148,6 +160,15 @@ plugins.post("/toggle/:id", requireMinRole("admin"), async c => {
     const active = body.active !== undefined ? (body.active ? 1 : 0) : 1;
 
     const db = getDb(c.env.DB);
+    const existing = await db
+      .select({ id: pluginsTable.id })
+      .from(pluginsTable)
+      .where(eq(pluginsTable.id, targetId))
+      .get();
+    if (!existing) {
+      return c.json({ success: false, message: `Plugin '${targetId}' tidak ditemukan` }, 404);
+    }
+
     const result = await db
       .update(pluginsTable)
       .set({ active })
@@ -201,24 +222,14 @@ plugins.post("/upload", requireMinRole("admin"), async c => {
           const text = await file.text();
           pluginData = JSON.parse(text);
         } else if (fileName.endsWith(".zip")) {
-          const baseName = fileName
-            .replace(/\.zip$/i, "")
-            .replace(/[^a-z0-9_-]/gi, "-");
-          pluginData = {
-            id: (formData.get("id") as string) || baseName,
-            name:
-              (formData.get("name") as string) ||
-              baseName
-                .split("-")
-                .map(s => s.charAt(0).toUpperCase() + s.slice(1))
-                .join(" "),
-            description:
-              (formData.get("description") as string) ||
-              `Plugin bundle dari ${file.name}`,
-            author: (formData.get("author") as string) || "CMSMu Contributor",
-            version: (formData.get("version") as string) || "1.0.0",
-            active: 1,
-          };
+          return c.json(
+            {
+              success: false,
+              error:
+                "Cloudflare Workers tidak mengeksekusi berkas .zip secara dinamis di runtime. Pasang plugin melalui repositori / CLI (`pnpm cmsmu ext:create`) lalu deploy ulang, atau unggah manifest .json yang sesuai plugin terpasang.",
+            },
+            422
+          );
         }
       }
     } else {
@@ -227,7 +238,10 @@ plugins.post("/upload", requireMinRole("admin"), async c => {
         // 🛡️ SSRF Guard: Validasi target URL agar tidak menarget loopback atau private subnet
         assertSafeWebhookTargetUrl(body.url_source);
 
-        const fetchRes = await fetch(body.url_source);
+        const fetchRes = await fetch(body.url_source, {
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+        });
         if (!fetchRes.ok) {
           return c.json(
             {
@@ -314,8 +328,8 @@ plugins.post("/upload", requireMinRole("admin"), async c => {
 // POST: Add / Register new plugin (RBAC: Minimal Admin)
 plugins.post("/", requireMinRole("admin"), async c => {
   try {
-    const body = await c.req.json();
-    if (!body.id || !body.name) {
+    const body = await c.req.json().catch(() => null);
+    if (!body || !body.id || !body.name) {
       return c.json(
         { success: false, error: "ID dan Nama Plugin wajib diisi" },
         400
@@ -352,17 +366,24 @@ plugins.delete("/:id", requireMinRole("admin"), async c => {
   try {
     const id = String(c.req.param("id") || "").trim();
     if (!id) return c.json({ success: false, error: "Invalid plugin ID" }, 400);
-    if (id === "ota") {
+    if (id === "ota" || id === "content-plugin") {
       return c.json(
         {
           success: false,
-          message:
-            "Plugin Over-The-Air Update (OTA) adalah komponen inti sistem CMSMu dan tidak dapat dihapus.",
+          message: `Plugin '${id}' adalah komponen inti sistem CMSMu dan tidak dapat dihapus.`,
         },
         403
       );
     }
     const db = getDb(c.env.DB);
+    const existing = await db
+      .select({ id: pluginsTable.id })
+      .from(pluginsTable)
+      .where(eq(pluginsTable.id, id))
+      .get();
+    if (!existing) {
+      return c.json({ success: false, message: `Plugin '${id}' tidak ditemukan` }, 404);
+    }
     await db.delete(pluginsTable).where(eq(pluginsTable.id, id)).run();
 
     invalidatePluginCache();

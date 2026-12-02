@@ -59,8 +59,12 @@ function base64UrlToUtf8(b64Url: string): string {
 
 export async function hashPasswordPbkdf2(
   password: string,
-  saltHex?: string
+  saltHex?: string,
+  iterations: number = ITERATIONS
 ): Promise<string> {
+  const safeIters = Number.isInteger(iterations)
+    ? Math.min(Math.max(iterations, 10_000), 500_000)
+    : ITERATIONS;
   const salt = saltHex
     ? hexToBytes(saltHex)
     : crypto.getRandomValues(new Uint8Array(16));
@@ -76,7 +80,7 @@ export async function hashPasswordPbkdf2(
     {
       name: "PBKDF2",
       salt: salt as BufferSource,
-      iterations: ITERATIONS,
+      iterations: safeIters,
       hash: "SHA-256",
     },
     keyMaterial,
@@ -84,7 +88,7 @@ export async function hashPasswordPbkdf2(
   );
   const hashHex = bytesToHex(new Uint8Array(derivedBits));
   const currentSaltHex = bytesToHex(salt);
-  return `pbkdf2$sha256$${ITERATIONS}$${currentSaltHex}$${hashHex}`;
+  return `pbkdf2$sha256$${safeIters}$${currentSaltHex}$${hashHex}`;
 }
 
 export async function signHmacSha256(secret: string, data: string): Promise<string> {

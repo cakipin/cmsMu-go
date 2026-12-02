@@ -82,7 +82,8 @@ usersRouter.get("/", adminOnlyMiddleware, async c => {
         created_at: usersTable.createdAt,
       })
       .from(usersTable)
-      .orderBy(desc(usersTable.createdAt));
+      .orderBy(desc(usersTable.createdAt))
+      .limit(200);
     return c.json({ success: true, data: results || [] });
   } catch (e: any) {
     return c.json({ error: e.message }, 500);
@@ -95,7 +96,10 @@ usersRouter.get("/", adminOnlyMiddleware, async c => {
 usersRouter.post("/", adminOnlyMiddleware, async c => {
   try {
     const currentUser = c.get("user");
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const {
       username,
       password,
@@ -160,7 +164,11 @@ usersRouter.put("/profile-password", async c => {
       for (let i = 0; i < parts.length; i++) {
         const p = parts[i].trim();
         if (p.indexOf("labmu_token=") === 0) {
-          token = decodeURIComponent(p.substring(12));
+          try {
+            token = decodeURIComponent(p.substring(12));
+          } catch {
+            return c.json({ error: "Cookie autentikasi tidak valid" }, 401);
+          }
           break;
         }
       }
@@ -244,18 +252,34 @@ usersRouter.post("/profile-avatar", async c => {
     if (!token) {
       const cookieHeader = c.req.header("Cookie") || "";
       const match = cookieHeader.match(/labmu_token=([^;]+)/);
-      if (match) token = decodeURIComponent(match[1]);
+      if (match) {
+        try {
+          token = decodeURIComponent(match[1]);
+        } catch {
+          return c.json({ error: "Cookie autentikasi tidak valid" }, 401);
+        }
+      }
     }
 
     if (!token) {
       return c.json({ error: "Autentikasi diperlukan" }, 401);
     }
 
-    // 🛡️ Anti-Signature-Bypass: Wajib lolos verifikasi kriptografis
+    // 🛡️ Anti-Signature-Bypass & Revocation Check: Wajib lolos verifikasi kriptografis
     const payload = await verifyUserToken(token, getJwtSecret(c.env));
 
     if (!payload || !payload.id) {
       return c.json({ error: "Token pengguna tidak valid" }, 401);
+    }
+    if (
+      await isTokenRevoked(
+        c.env,
+        payload.id,
+        typeof payload.iat === "number" ? payload.iat : undefined,
+        typeof payload.iatMs === "number" ? payload.iatMs : undefined
+      )
+    ) {
+      return c.json({ error: "Sesi telah dicabut. Silakan masuk kembali." }, 401);
     }
 
     const userId = Number(payload.id);
@@ -272,10 +296,17 @@ usersRouter.post("/profile-avatar", async c => {
       return c.json({ error: "Ukuran foto melebihi batas maksimal 2MB" }, 400);
     }
 
-    const allowedMime = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (file.type && !allowedMime.includes(file.type.toLowerCase())) {
+    const ALLOWED_AVATAR_MIME_TO_EXT: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/gif": "gif",
+    };
+    const normalizedMime = String(file.type || "").toLowerCase().trim();
+    const derivedExt = ALLOWED_AVATAR_MIME_TO_EXT[normalizedMime];
+    if (!derivedExt) {
       return c.json(
-        { error: "Format berkas tidak didukung! Gunakan format JPG, PNG, atau WebP" },
+        { error: "Format berkas tidak didukung! Gunakan format JPG, PNG, WebP, atau GIF" },
         400
       );
     }
@@ -290,13 +321,11 @@ usersRouter.post("/profile-avatar", async c => {
     const month = String(date.getMonth() + 1).padStart(2, "0");
     // WAJIB prefix 'uploads/' agar dapat dilayani oleh route /uploads/* di index.ts (Anti-404 Avatar)
     const folder = `uploads/avatars/${year}/${month}`;
-    const extMatch = (file.name || "").match(/\.([a-zA-Z0-9]+)$/);
-    const ext = extMatch ? extMatch[1].toLowerCase() : "jpg";
-    const key = `${folder}/user-${userId}-${Date.now()}.${ext}`;
+    const key = `${folder}/user-${userId}-${Date.now()}.${derivedExt}`;
 
     const fileBuffer = await file.arrayBuffer();
     await r2.put(key, fileBuffer, {
-      httpMetadata: { contentType: file.type || "image/jpeg" },
+      httpMetadata: { contentType: normalizedMime },
     });
     const url = `/${key}`;
 
@@ -307,7 +336,7 @@ usersRouter.post("/profile-avatar", async c => {
         .values({
           key,
           url,
-          type: file.type || "image/jpeg",
+          type: normalizedMime,
           size: file.size,
           title: `Avatar User #${userId}`,
           alt: `Avatar ${payload.name || payload.username || "User"}`,
@@ -464,7 +493,13 @@ usersRouter.put("/:id", adminOnlyMiddleware, async c => {
   try {
     const currentUser = c.get("user");
     const id = Number(c.req.param("id"));
-    const body = await c.req.json();
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: "ID pengguna tidak valid" }, 400);
+    }
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const {
       username,
       email,
@@ -547,6 +582,9 @@ usersRouter.put("/:id", adminOnlyMiddleware, async c => {
 usersRouter.delete("/:id", adminOnlyMiddleware, async c => {
   try {
     const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: "ID pengguna tidak valid" }, 400);
+    }
     const currentUser = c.get("user");
     if (currentUser && Number(currentUser.id) === id) {
       return c.json(

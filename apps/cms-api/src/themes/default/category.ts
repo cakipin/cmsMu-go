@@ -72,7 +72,7 @@ export function renderCategory(ctx: ThemeContext): string {
       </div>
       `
         : `
-      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1.5rem;">
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 1.5rem;">
         ${posts
           .map(
             (p: any, idx: number) => `

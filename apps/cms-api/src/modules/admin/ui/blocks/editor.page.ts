@@ -7,7 +7,7 @@ import { coreClientScript } from "../core-client";
 export const editorPage = `
 <div x-show="view === 'add' || view === 'edit'" class="animate-fade"
      @open-editor-media.window="openMediaForEditor($event)"
-     @trigger-autosave.window="triggerAutoSave()"
+     @trigger-autosave.window="if (view === 'add' || view === 'edit') triggerAutoSave()"
      style="padding-bottom:80px; position:relative;"
      x-data="{
          // ===============================================
@@ -54,6 +54,7 @@ export const editorPage = `
          localDraftTime: '',
          localDraftData: null,
          isAutoSaving: false,
+         _wasInEditorView: false,
 
          // ===============================================
          // 2. LOAD DATA (Ringan, Cepat, Ter-cache sessionStorage)
@@ -471,6 +472,10 @@ export const editorPage = `
               if(this.form.date) payload.created_at = new Date(this.form.date).toISOString();
 
               try {
+                   if (typeof window !== 'undefined' && window.__CMS_AUTOSAVE && window.__CMS_AUTOSAVE.timer) {
+                       clearTimeout(window.__CMS_AUTOSAVE.timer);
+                       window.__CMS_AUTOSAVE.timer = null;
+                   }
                    this.isSaving = true;
                    this.saveError = '';
                    const method = this.editingId ? 'PUT' : 'POST';
@@ -481,8 +486,10 @@ export const editorPage = `
                    });
                    this.isSaving = false;
                    if(res.ok) { 
-                       const r = await res.json();
+                       const r = await res.json().catch(() => ({}));
                        this.saveSuccess = true; 
+                       if (r.slug) this.form.slug = r.slug;
+                       if (r.status) this.form.status = r.status;
                        
                        const newId = r.id || this.editingId;
                        if (newId) {
@@ -490,7 +497,7 @@ export const editorPage = `
                            if (typeof window !== 'undefined') {
                                window.editingId = newId;
                                if (window.history && window.history.replaceState) {
-                                   window.history.replaceState(null, '', '#edit-' + newId);
+                                   window.history.replaceState(null, '', '/admin/posts?editId=' + newId + '&editType=post');
                                }
                            }
                        }
@@ -503,21 +510,28 @@ export const editorPage = `
                            window.__CMS_AUTOSAVE.clearLocal(newId || this.editingId);
                        }
                        this.hasLocalDraft = false;
+                       const now = new Date();
+                       this.lastSavedTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                        this.autoSaveStatus = 'saved';
+                       return true;
                    } 
                    else { 
                        const r = await res.json().catch(() => ({})); 
                        this.saveError = r.error || 'Gagal menyimpan.';
+                       this.autoSaveStatus = 'error';
                        if (typeof window !== 'undefined' && window.showToast) {
                            window.showToast('Gagal: ' + this.saveError, 'error', 5000);
                        }
+                       return false;
                    }
               } catch(err) { 
                    this.isSaving = false;
                    this.saveError = err?.message || 'Error koneksi.';
+                   this.autoSaveStatus = 'error';
                    if (typeof window !== 'undefined' && window.showToast) {
                        window.showToast('Error: ' + this.saveError, 'error', 5000);
                    }
+                   return false;
               }
           },
 
@@ -621,7 +635,30 @@ export const editorPage = `
           checkLocalDraft() { if (typeof window !== 'undefined' && window.__CMS_AUTOSAVE) window.__CMS_AUTOSAVE.checkLocal(this); },
           restoreLocalDraft() { if (typeof window !== 'undefined' && window.__CMS_AUTOSAVE) window.__CMS_AUTOSAVE.restoreLocal(this); },
           discardLocalDraft() { if (typeof window !== 'undefined' && window.__CMS_AUTOSAVE) window.__CMS_AUTOSAVE.discardLocal(this); },
-          async saveDraftManual() { if (typeof window !== 'undefined' && window.__CMS_AUTOSAVE) await window.__CMS_AUTOSAVE.saveDraftManual(this); else { this.form.status = 'draft'; await this.save(); } },
+          async saveDraftManual() { if (typeof window !== 'undefined' && window.__CMS_AUTOSAVE) await window.__CMS_AUTOSAVE.saveDraftManual(this); else { this.form.status = 'draft'; await this.save('draft'); } },
+          getPreviewUrl() {
+              const slug = this.form && this.form.slug ? this.form.slug : this.sanitizeSlug((this.form && this.form.title) || '');
+              if (!slug) return '#';
+              const isDraft = !this.form || this.form.status !== 'publish';
+              return '/' + slug + (isDraft ? '?preview=1' : '');
+          },
+          async previewPost() {
+              const slug = (this.form && this.form.slug) ? this.form.slug : this.sanitizeSlug((this.form && this.form.title) || '');
+              if (!slug && !(this.form && (this.form.title || this.form.body))) {
+                  if (window.showToast) window.showToast('Tuliskan judul atau konten terlebih dahulu sebelum pratinjau.', 'warning');
+                  return;
+              }
+              const isDraft = !this.form || this.form.status !== 'publish';
+              // Pastikan draf tersimpan di server sebelum membuka tab pratinjau agar tidak 404
+              if (!this.editingId || (isDraft && (this.autoSaveStatus === 'unsaved' || this.autoSaveStatus === 'error'))) {
+                  const ok = await this.save(this.editingId ? this.form.status : 'draft');
+                  if (!ok) return;
+              }
+              const targetUrl = this.getPreviewUrl();
+              if (targetUrl && targetUrl !== '#') {
+                  window.open(targetUrl, '_blank');
+              }
+          },
 
           makeSlug() {
               if (!this.editingId && !this.isManualSlug && this.form.title) {
@@ -947,7 +984,7 @@ export const editorPage = `
           },
           setCategory(c) { this.form.category = c; }
      }"
-     x-effect="if(view === 'add' || view === 'edit') { initEditor(); loadGlobalData(); }">
+     x-effect="const inEditor = (view === 'add' || view === 'edit'); if(inEditor && !_wasInEditorView) { _wasInEditorView = true; initEditor(); loadGlobalData(); } else if (!inEditor && _wasInEditorView) { _wasInEditorView = false; }">
 
     ${editorForm}
     ${editorMediaModal}

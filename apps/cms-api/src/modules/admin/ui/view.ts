@@ -60,8 +60,11 @@ export function renderAdmin(data: any): string {
             <title>cmsMu Dashboard</title>
             <link rel="icon" id="admin-favicon" href="/favicon.svg">
             <script>
-                window.updateFavicon = function(url) {
+                window.updateFavicon = function(url, force) {
                     if (!url) return;
+                    var cleanUrl = String(url).trim();
+                    if (!cleanUrl || (!force && window.__lastCmsFaviconUrl === cleanUrl)) return;
+                    window.__lastCmsFaviconUrl = cleanUrl;
                     try {
                         var head = document.head || document.getElementsByTagName('head')[0];
                         var existingLinks = document.querySelectorAll("link[rel*='icon']");
@@ -71,18 +74,18 @@ export function renderAdmin(data: any): string {
                         var link = document.createElement('link');
                         link.id = 'admin-favicon';
                         link.rel = 'icon';
-                        link.type = url.endsWith('.svg') ? 'image/svg+xml' : (url.endsWith('.png') ? 'image/png' : 'image/x-icon');
-                        link.href = url + (url.indexOf('?') === -1 ? '?v=' + Date.now() : '&v=' + Date.now());
+                        link.type = cleanUrl.endsWith('.svg') ? 'image/svg+xml' : (cleanUrl.endsWith('.png') ? 'image/png' : 'image/x-icon');
+                        link.href = force ? (cleanUrl + (cleanUrl.indexOf('?') === -1 ? '?v=' + Date.now() : '&v=' + Date.now())) : cleanUrl;
                         head.appendChild(link);
                     } catch(e) {}
                 };
 
                 (function() {
                     try {
-                        fetch('/api/settings').then(function(r){ return r.json(); }).then(function(d){
+                        fetch('/api/public/settings').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
                             var data = (d && d.data) ? d.data : d;
                             if (data && data.site_favicon) {
-                                window.updateFavicon(data.site_favicon);
+                                window.updateFavicon(data.site_favicon, false);
                             }
                         }).catch(function(){});
                     } catch(e){}
@@ -90,14 +93,18 @@ export function renderAdmin(data: any): string {
 
                 window.addEventListener('settings-updated', function(e) {
                     if (e.detail && e.detail.site_favicon) {
-                        window.updateFavicon(e.detail.site_favicon);
+                        window.updateFavicon(e.detail.site_favicon, true);
                     }
                 });
 
             </script>
             <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-            <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css">
-            <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>
+            ${
+              isLoginView
+                ? ""
+                : `<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css">
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.js"></script>`
+            }
             <script src="https://cdn.tailwindcss.com"></script>
             <script>
                 tailwind.config = {
@@ -119,9 +126,12 @@ export function renderAdmin(data: any): string {
                 .no-scrollbar::-webkit-scrollbar { display: none; }
                 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
             </style>
-            
-            <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
-            <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+            ${
+              isLoginView
+                ? ""
+                : `<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>`
+            }
             <script>
                 if (window.pdfjsLib) {
                     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -463,7 +473,7 @@ export function renderAdmin(data: any): string {
                                                     <p class="text-xs text-slate-500 text-center py-4">Tidak ada notifikasi baru.</p>
                                                 </template>
                                                 <template x-for="n in notifications">
-                                                    <div @click="if(n.link) { window.location.href = '/admin/' + n.link; markAsRead(n.id); notifOpen = false; }" class="flex items-start gap-3 p-2.5 hover:bg-slate-50 rounded-xl transition-colors border-b border-slate-50 last:border-0 relative group cursor-pointer">
+                                                    <div @click="if(n.link) { const rawLink = String(n.link).trim(); const lower = rawLink.toLowerCase(); const isUnsafe = lower.startsWith('http:') || lower.startsWith('https:') || lower.startsWith('javascript:') || lower.startsWith('data:') || rawLink.startsWith('//'); const dest = isUnsafe ? '/admin' : (rawLink.startsWith('/') ? rawLink : '/admin/' + rawLink); markAsRead(n.id); notifOpen = false; window.location.href = dest; }" class="flex items-start gap-3 p-2.5 hover:bg-slate-50 rounded-xl transition-colors border-b border-slate-50 last:border-0 relative group cursor-pointer">
                                                         <div class="h-8 w-8 rounded-full flex items-center justify-center shrink-0" :class="n.type === 'warning' ? 'bg-amber-100 text-amber-600' : (n.type === 'success' ? 'bg-emerald-100 text-emerald-600' : 'bg-blue-100 text-blue-600')">
                                                             <i class="fas text-xs" :class="n.type === 'warning' ? 'fa-gem' : (n.type === 'success' ? 'fa-user-plus' : 'fa-bell')"></i>
                                                         </div>

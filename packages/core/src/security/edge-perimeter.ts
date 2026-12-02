@@ -119,7 +119,13 @@ function extractRawTokenFromRequest(request: Request): string {
     for (const part of cookieHeader.split(";")) {
       const p = part.trim();
       if (p.startsWith("labmu_token=")) {
-        const val = decodeURIComponent(p.slice(12)).trim();
+        const rawCookie = p.slice(12);
+        let val = "";
+        try {
+          val = decodeURIComponent(rawCookie).trim();
+        } catch {
+          return "";
+        }
         const lower = val.toLowerCase();
         if (val && lower !== "null" && lower !== "undefined") {
           return val;
@@ -339,9 +345,22 @@ export function wrapEdgeSecurity(handler: EdgeFetchHandler): EdgeFetchHandler {
       pathname === "/api/users/login/clear" ||
       pathname === "/api/users/logout" ||
       pathname === "/api/users/register" ||
+      pathname === "/api/users/sso" ||
       pathname === "/api/health" ||
       pathname === "/admin/login" ||
+      pathname === "/admin/sso/callback" ||
       pathname === "/login";
+
+    const isPublicReadApi =
+      pathname === "/api/users/sso/session" ||
+      ((method === "GET" || method === "HEAD") &&
+        (pathname.startsWith("/api/public/") ||
+          pathname === "/api/public" ||
+          pathname === "/api/settings" ||
+          pathname === "/api/menus" ||
+          pathname.startsWith("/api/comments/") ||
+          pathname.startsWith("/api/posts") ||
+          pathname.startsWith("/api/pages")));
 
     if (!skipRevocation && (pathname.startsWith("/api/") || pathname.startsWith("/admin"))) {
       const rawToken = extractRawTokenFromRequest(forwardRequest);
@@ -355,7 +374,7 @@ export function wrapEdgeSecurity(handler: EdgeFetchHandler): EdgeFetchHandler {
             typeof payload.iatMs === "number" ? payload.iatMs : undefined
           );
           if (revoked) {
-            if (pathname.startsWith("/api/")) {
+            if (pathname.startsWith("/api/") && !isPublicReadApi) {
               return new Response(
                 JSON.stringify({
                   success: false,

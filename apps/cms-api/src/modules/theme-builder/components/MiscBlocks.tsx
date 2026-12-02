@@ -1,6 +1,7 @@
 import React from "react";
 import type { ComponentConfig } from "@puckeditor/core";
 import type { Props } from "../types";
+import { cleanArticleContent } from "../../../themes/default/utils";
 
 export const CustomHTML: ComponentConfig<Props["CustomHTML"]> = {
   fields: {
@@ -10,7 +11,7 @@ export const CustomHTML: ComponentConfig<Props["CustomHTML"]> = {
     html: "<div class='text-center p-8 bg-slate-100 rounded-lg'>Halo, ini Custom HTML!</div>"
   },
   render: ({ html }) => (
-    <div dangerouslySetInnerHTML={{ __html: html }} />
+    <div dangerouslySetInnerHTML={{ __html: cleanArticleContent(String(html || "")) }} />
   )
 };
 

@@ -582,7 +582,7 @@ export const dashboardPage = `
 
                      <!-- Detail Konten Artikel -->
                      <div class="min-w-0 flex-1">
-                         <a :href="'/' + post.slug" target="_blank" class="font-bold text-slate-800 text-xs hover:text-teal-600 transition-colors line-clamp-2 leading-snug">
+                         <a :href="'/' + post.slug + (post.status !== 'publish' ? '?preview=1' : '')" target="_blank" class="font-bold text-slate-800 text-xs hover:text-teal-600 transition-colors line-clamp-2 leading-snug">
                              <span x-text="cleanTitle(post.title)"></span>
                          </a>
                          
@@ -629,7 +629,7 @@ export const dashboardPage = `
                                               x-text="idx + 1">
                                         </span>
                                     </template>
-                                    <a :href="'/' + post.slug" target="_blank" class="hover:text-teal-600 transition-colors flex items-center gap-2 group line-clamp-1" title="Lihat Artikel">
+                                    <a :href="'/' + post.slug + (post.status !== 'publish' ? '?preview=1' : '')" target="_blank" class="hover:text-teal-600 transition-colors flex items-center gap-2 group line-clamp-1" :title="post.status !== 'publish' ? 'Pratinjau Draf Artikel' : 'Lihat Artikel'">
                                         <span x-text="cleanTitle(post.title)"></span>
                                         <i class="fas fa-external-link-alt text-[10px] text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity"></i>
                                     </a>

@@ -13,11 +13,29 @@ import {
   getHtmlCacheEpoch,
   getCachedHtml,
   setCachedHtml,
+  getSafeExecutionCtx,
 } from "../helpers";
 import { isPuckJson, renderPuckHtml } from "../../theme-builder/render";
 import { recordBufferedView } from "../../stats/view-buffer";
 
 const homeRouter = new Hono<{ Bindings: Bindings }>();
+
+// Lightweight column projection (cegah over-fetch kolom body HTML besar untuk daftar artikel)
+const HOME_POST_COLUMNS = {
+  id: postsTable.id,
+  title: postsTable.title,
+  slug: postsTable.slug,
+  excerpt: postsTable.excerpt,
+  category: postsTable.category,
+  tags: postsTable.tags,
+  featuredImage: postsTable.featuredImage,
+  author: postsTable.author,
+  authorId: postsTable.authorId,
+  type: postsTable.type,
+  videoUrl: postsTable.videoUrl,
+  views: postsTable.views,
+  createdAt: postsTable.createdAt,
+};
 
 // ============================================================
 // 1. ROUTE HOMEPAGE (Multi-Language & Pagination)
@@ -48,22 +66,7 @@ export async function renderHomePage(c: any, lang?: "en" | "ar") {
 
     const mapList = (list: any[]) => (list || []).map(formatPostForFrontend);
 
-    // Lightweight column projection (cegah over-fetch kolom body HTML besar untuk daftar artikel)
-    const homePostColumns = {
-      id: postsTable.id,
-      title: postsTable.title,
-      slug: postsTable.slug,
-      excerpt: postsTable.excerpt,
-      category: postsTable.category,
-      tags: postsTable.tags,
-      featuredImage: postsTable.featuredImage,
-      author: postsTable.author,
-      authorId: postsTable.authorId,
-      type: postsTable.type,
-      videoUrl: postsTable.videoUrl,
-      views: postsTable.views,
-      createdAt: postsTable.createdAt,
-    };
+    const homePostColumns = HOME_POST_COLUMNS;
 
     // Cek custom homepage terlebih dahulu (wajib status = 'publish' — Anti-Draft Leakage)
     const homeSlug = settings.site_homepage_slug || "home";
@@ -77,11 +80,12 @@ export async function renderHomePage(c: any, lang?: "en" | "ar") {
         : null;
 
     if (customHome && customHome.body) {
+      const execCtx = getSafeExecutionCtx(c);
       const isAnalyticsOn =
         settings?.analytics_enabled !== "0" && settings?.analytics_enabled !== "false";
       if (isAnalyticsOn) {
-        if (c.executionCtx && typeof (c.executionCtx as any).waitUntil === "function") {
-          (c.executionCtx as any).waitUntil(recordBufferedView(c.env, "page", customHome.id));
+        if (execCtx && typeof execCtx.waitUntil === "function") {
+          execCtx.waitUntil(recordBufferedView(c.env, "page", customHome.id));
         } else {
           recordBufferedView(c.env, "page", customHome.id).catch(() => {});
         }
@@ -106,7 +110,7 @@ export async function renderHomePage(c: any, lang?: "en" | "ar") {
           canonical: new URL(c.req.url).origin + (lang ? `/${lang}` : "/"),
           latestPosts: mapList(latestPosts),
         });
-        setCachedHtml(c.executionCtx, kv, homeCacheKey, rendered, 600);
+        setCachedHtml(execCtx, kv, homeCacheKey, rendered, 600);
         c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
         c.header("X-Cmsmu-Cache", "MISS");
         return c.html(rendered);
@@ -127,7 +131,7 @@ export async function renderHomePage(c: any, lang?: "en" | "ar") {
       };
       if (Renderer && typeof Renderer.renderPage === "function") {
         const rendered = Renderer.renderPage(pageContext);
-        setCachedHtml(c.executionCtx, kv, homeCacheKey, rendered, 600);
+        setCachedHtml(execCtx, kv, homeCacheKey, rendered, 600);
         c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
         c.header("X-Cmsmu-Cache", "MISS");
         return c.html(rendered);
@@ -232,7 +236,7 @@ export async function renderHomePage(c: any, lang?: "en" | "ar") {
       ogImage: new URL(c.req.url).origin + "/default-og.jpg",
     };
     const rendered = Renderer.renderHome(context);
-    setCachedHtml(c.executionCtx, kv, homeCacheKey, rendered, 600);
+    setCachedHtml(getSafeExecutionCtx(c), kv, homeCacheKey, rendered, 600);
     c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     c.header("X-Cmsmu-Cache", "MISS");
     return c.html(rendered);
@@ -249,7 +253,7 @@ homeRouter.get("/ar", async c => renderHomePage(c, "ar"));
 // 2. ROUTE BERITA, KEGIATAN & INFO
 // ============================================================
 homeRouter.get("/berita", async c => {
-  const page = Math.max(1, parseInt(c.req.query("page") || "1"));
+  const page = Math.min(50, Math.max(1, parseInt(c.req.query("page") || "1", 10) || 1));
   const limit = 12;
   const offset = (page - 1) * limit;
   const kv = getPublicKv(c.env);
@@ -270,7 +274,7 @@ homeRouter.get("/berita", async c => {
     const totalItems = await getCachedPublishedPostCount(c.env);
     const totalPages = Math.ceil(totalItems / limit);
     const posts = await getDb(db)
-      .select()
+      .select(HOME_POST_COLUMNS)
       .from(postsTable)
       .where(eq(postsTable.status, "publish"))
       .orderBy(desc(postsTable.createdAt))
@@ -294,7 +298,7 @@ homeRouter.get("/berita", async c => {
       ? Renderer.renderCategory(context)
       : Renderer.renderHome(context);
 
-    setCachedHtml(c.executionCtx, kv, cacheKey, html, 600);
+    setCachedHtml(getSafeExecutionCtx(c), kv, cacheKey, html, 600);
     c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     c.header("X-Cmsmu-Cache", "MISS");
     return c.html(html);
@@ -304,7 +308,7 @@ homeRouter.get("/berita", async c => {
 });
 
 homeRouter.get("/kegiatan", async c => {
-  const page = Math.max(1, parseInt(c.req.query("page") || "1"));
+  const page = Math.min(50, Math.max(1, parseInt(c.req.query("page") || "1", 10) || 1));
   const limit = 10;
   const offset = (page - 1) * limit;
   const kv = getPublicKv(c.env);
@@ -324,7 +328,7 @@ homeRouter.get("/kegiatan", async c => {
     const { Renderer } = await getRenderer(db);
 
     const postsRaw = await getDb(db)
-      .select()
+      .select(HOME_POST_COLUMNS)
       .from(postsTable)
       .where(
         and(
@@ -364,7 +368,7 @@ homeRouter.get("/kegiatan", async c => {
       ? Renderer.renderCategory(context)
       : Renderer.renderHome(context);
 
-    setCachedHtml(c.executionCtx, kv, cacheKey, html, 600);
+    setCachedHtml(getSafeExecutionCtx(c), kv, cacheKey, html, 600);
     c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     c.header("X-Cmsmu-Cache", "MISS");
     return c.html(html);
@@ -374,7 +378,7 @@ homeRouter.get("/kegiatan", async c => {
 });
 
 homeRouter.get("/info", async c => {
-  const page = Math.max(1, parseInt(c.req.query("page") || "1"));
+  const page = Math.min(50, Math.max(1, parseInt(c.req.query("page") || "1", 10) || 1));
   const limit = 12;
   const offset = (page - 1) * limit;
   const kv = getPublicKv(c.env);
@@ -394,7 +398,7 @@ homeRouter.get("/info", async c => {
     const { Renderer } = await getRenderer(db);
 
     const postsRaw = await getDb(db)
-      .select()
+      .select(HOME_POST_COLUMNS)
       .from(postsTable)
       .where(
         and(
@@ -436,7 +440,7 @@ homeRouter.get("/info", async c => {
       ? Renderer.renderCategory(context)
       : Renderer.renderHome(context);
 
-    setCachedHtml(c.executionCtx, kv, cacheKey, html, 600);
+    setCachedHtml(getSafeExecutionCtx(c), kv, cacheKey, html, 600);
     c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     c.header("X-Cmsmu-Cache", "MISS");
     return c.html(html);

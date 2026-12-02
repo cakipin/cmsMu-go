@@ -3,6 +3,8 @@
 import CmsMuCanvasApp from "../components/builder/CmsMuCanvasApp";
 import { verifyUserToken, getJwtSecret } from "@cmsmu/cms-api/modules/users/auth.helper";
 import { isPluginActive } from "@cmsmu/cms-api/plugins/index";
+import { normalizeUserRole } from "@cmsmu/cms-api/middleware/rbac";
+import { isTokenRevoked } from "@cmsmu/core";
 import { THEME_EDITOR_ROLES } from "@cmsmu/theme-editor";
 import { env } from "cloudflare:workers";
 
@@ -17,7 +19,11 @@ if (!token) {
   const cookieHeader = Astro.request.headers.get("cookie") || "";
   const match = cookieHeader.match(/(?:^|;\s*)labmu_token=([^;]+)/);
   if (match && match[1]) {
-    token = decodeURIComponent(match[1]);
+    try {
+      token = decodeURIComponent(match[1]);
+    } catch {
+      token = "";
+    }
   }
 }
 
@@ -40,9 +46,15 @@ if (token) {
       payload = await verifyUserToken(token, activeSecret);
     } catch {}
 
-    if (payload && payload.role) {
-      const role = String(payload.role).toLowerCase();
-      if ((THEME_EDITOR_ROLES as readonly string[]).includes(role)) {
+    if (payload && payload.id && payload.role) {
+      const revoked = await isTokenRevoked(
+        cfEnv,
+        payload.id,
+        typeof payload.iat === "number" ? payload.iat : undefined,
+        typeof payload.iatMs === "number" ? payload.iatMs : undefined
+      );
+      const role = normalizeUserRole(payload.role);
+      if (!revoked && (THEME_EDITOR_ROLES as readonly string[]).includes(role)) {
         isAuthorized = true;
       }
     }

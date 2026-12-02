@@ -23,6 +23,9 @@ export const editorForm = `
                 <span x-show="autoSaveStatus === 'unsaved'" class="flex items-center gap-1.5 text-amber-700 font-medium">
                     <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse inline-block"></span> Ada perubahan
                 </span>
+                <span x-show="autoSaveStatus === 'error'" class="flex items-center gap-1 text-rose-700 font-medium" title="Gagal menyimpan draf otomatis ke server (tersimpan di lokal)">
+                    <i class="fas fa-exclamation-circle text-[11px]" aria-hidden="true"></i> Gagal sync
+                </span>
                 <span x-show="autoSaveStatus === 'idle'" class="text-slate-600 flex items-center gap-1">
                     <i class="fas fa-shield-alt text-slate-500 text-[11px]" aria-hidden="true"></i> Siap
                 </span>
@@ -37,9 +40,9 @@ export const editorForm = `
                 <span class="hidden sm:inline">Draf</span>
             </button>
 
-            <a x-show="form.slug" :href="'/' + form.slug" target="_blank" 
+            <a x-show="form.slug || form.title" :href="getPreviewUrl()" @click.prevent="previewPost()" target="_blank" 
                class="btn min-h-[40px] px-2.5 sm:px-3 py-2 bg-white text-slate-600 border border-slate-300 rounded-md shadow-sm hover:bg-slate-50 flex items-center justify-center text-xs active:scale-95 transition-all" 
-               title="Preview Artikel" aria-label="Preview Artikel">
+               :title="form.status !== 'publish' ? 'Pratinjau Draf (?preview=1)' : 'Preview Artikel'" aria-label="Preview Artikel">
                 <i class="fas fa-external-link-alt" aria-hidden="true"></i>
             </a>
             <button type="button" @click="save('publish')" class="btn min-h-[40px] px-3.5 sm:px-5 py-2 bg-[#2271b1] hover:bg-[#135e96] text-white font-semibold rounded-md shadow-sm flex items-center gap-1.5 text-xs sm:text-sm active:scale-95 transition-all" :disabled="isSaving">
@@ -124,12 +127,13 @@ export const editorForm = `
                                 title="Salin URL lengkap artikel">
                             <span x-text="slugCopied ? 'Disalin!' : 'Salin'">Salin</span>
                         </button>
-                        <a x-show="form.slug" 
-                           :href="'/' + form.slug" 
+                        <a x-show="form.slug || form.title" 
+                           :href="getPreviewUrl()" 
+                           @click.prevent="previewPost()"
                            target="_blank" 
                            class="px-2 py-0.5 text-[11px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded shadow-2xs cursor-pointer active:scale-95 transition-all inline-flex items-center gap-1"
-                           title="Lihat artikel di tab baru">
-                            <span>Lihat</span>
+                           :title="form.status !== 'publish' ? 'Pratinjau draf di tab baru' : 'Lihat artikel di tab baru'">
+                            <span x-text="form.status !== 'publish' ? 'Pratinjau' : 'Lihat'">Lihat</span>
                             <i class="fas fa-external-link-alt text-[9px]"></i>
                         </a>
                     </div>
@@ -295,7 +299,7 @@ export const editorForm = `
                                 <span x-text="(form.meta_title || '').length">0</span>/65 karakter (ideal 40-65)
                             </span>
                         </div>
-                        <input x-model="form.meta_title" aria-label="Meta Title" class="input" style="width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 14px;" placeholder="Tuliskan judul spesifik untuk hasil pencarian Google...">
+                        <input x-model="form.meta_title" @input="triggerAutoSave()" aria-label="Meta Title" class="input" style="width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 14px;" placeholder="Tuliskan judul spesifik untuk hasil pencarian Google...">
                     </div>
 
                     <!-- Meta Description Field -->
@@ -319,7 +323,7 @@ export const editorForm = `
                                 <span x-text="(form.meta_description || '').length">0</span>/160 karakter (ideal 115-160)
                             </span>
                         </div>
-                        <textarea x-model="form.meta_description" aria-label="Meta Description" class="input" style="width: 100%; height: 75px; padding: 10px 12px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 13px; line-height:1.5;" placeholder="Tuliskan deskripsi ringkas yang menarik pembaca Google..."></textarea>
+                        <textarea x-model="form.meta_description" @input="triggerAutoSave()" aria-label="Meta Description" class="input" style="width: 100%; height: 75px; padding: 10px 12px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 13px; line-height:1.5;" placeholder="Tuliskan deskripsi ringkas yang menarik pembaca Google..."></textarea>
                     </div>
 
                     <!-- Excerpt Field -->
@@ -343,7 +347,7 @@ export const editorForm = `
                                 <span x-text="(form.excerpt || '').length">0</span> karakter
                             </span>
                         </div>
-                        <textarea x-model="form.excerpt" aria-label="Excerpt Ringkasan Tulisan" class="input" style="width: 100%; height: 75px; padding: 10px 12px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 13px; line-height:1.5;" placeholder="Ringkasan singkat untuk tampilan cuplikan berita..."></textarea>
+                        <textarea x-model="form.excerpt" @input="triggerAutoSave()" aria-label="Excerpt Ringkasan Tulisan" class="input" style="width: 100%; height: 75px; padding: 10px 12px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 13px; line-height:1.5;" placeholder="Ringkasan singkat untuk tampilan cuplikan berita..."></textarea>
                     </div>
                 </div>
             </div>
@@ -395,7 +399,7 @@ export const editorForm = `
                 
                 <div style="margin-bottom:12px;">
                     <label style="display:block; font-size:12px; font-weight:600; color:#374151; margin-bottom:4px;">Status</label>
-                    <select x-model="form.status" aria-label="Status Publikasi" class="input" style="width:100%; font-size:13px; padding:6px 10px; border-radius:6px; border:1px solid #d1d5db;">
+                    <select x-model="form.status" @change="triggerAutoSave()" aria-label="Status Publikasi" class="input" style="width:100%; font-size:13px; padding:6px 10px; border-radius:6px; border:1px solid #d1d5db;">
                         <option value="publish">Diterbitkan (Publish)</option>
                         <option value="draft">Konsep (Draft)</option>
                         <option value="curated">Kurasi (Curated)</option>
@@ -404,7 +408,7 @@ export const editorForm = `
 
                 <div style="margin-bottom:15px;">
                     <label style="display:block; font-size:12px; font-weight:600; color:#374151; margin-bottom:4px;">Tanggal Terbit</label>
-                    <input type="datetime-local" x-model="form.date" aria-label="Tanggal Terbit" class="input" style="width:100%; font-size:13px; padding:6px 10px; border-radius:6px; border:1px solid #d1d5db; box-sizing:border-box;">
+                    <input type="datetime-local" x-model="form.date" @change="triggerAutoSave()" aria-label="Tanggal Terbit" class="input" style="width:100%; font-size:13px; padding:6px 10px; border-radius:6px; border:1px solid #d1d5db; box-sizing:border-box;">
                 </div>
 
                 <div style="margin-bottom:15px; padding-top:10px; border-top:1px dashed #e5e7eb; display:flex; justify-content:space-between; align-items:center;">
@@ -428,7 +432,7 @@ export const editorForm = `
                             <i class="fas fa-save text-slate-600" aria-hidden="true"></i>
                             <span>Simpan Draf</span>
                         </button>
-                        <a x-show="form.slug" :href="'/' + form.slug" target="_blank" class="btn" style="background:#f1f5f9; color:#334155; padding:9px 12px; font-size:13px; border-radius:6px; display:flex; justify-content:center; align-items:center; border:1px solid #cbd5e1; text-decoration:none;" title="Preview Artikel" aria-label="Preview Artikel">
+                        <a x-show="form.slug || form.title" :href="getPreviewUrl()" @click.prevent="previewPost()" target="_blank" class="btn" style="background:#f1f5f9; color:#334155; padding:9px 12px; font-size:13px; border-radius:6px; display:flex; justify-content:center; align-items:center; border:1px solid #cbd5e1; text-decoration:none;" :title="form.status !== 'publish' ? 'Pratinjau Draf (?preview=1)' : 'Preview Artikel'" aria-label="Preview Artikel">
                             <i class="fas fa-external-link-alt" aria-hidden="true"></i>
                         </a>
                     </div>
@@ -438,10 +442,11 @@ export const editorForm = `
                     </button>
                     <!-- Status Ringkas Auto-Save di Sidebar -->
                     <div class="text-[11px] text-slate-600 text-center flex items-center justify-center gap-1.5 pt-1">
-                        <i class="fas fa-shield-alt text-emerald-700" aria-hidden="true"></i>
+                        <i class="fas" :class="autoSaveStatus === 'error' ? 'fa-exclamation-triangle text-rose-600' : 'fa-shield-alt text-emerald-700'" aria-hidden="true"></i>
                         <span x-show="autoSaveStatus === 'saved'">Auto-save aktif (<span x-text="lastSavedTime || 'aman'"></span>)</span>
                         <span x-show="autoSaveStatus === 'saving'">Sedang menyimpan draf...</span>
                         <span x-show="autoSaveStatus === 'unsaved'">Perubahan belum disimpan</span>
+                        <span x-show="autoSaveStatus === 'error'" class="text-rose-700 font-medium">Gagal sync server (tersimpan lokal)</span>
                         <span x-show="autoSaveStatus === 'idle'">Auto-save draf aktif</span>
                     </div>
                 </div>
@@ -458,7 +463,7 @@ export const editorForm = `
                 </div>
                 
                 <div style="margin-bottom:8px;">
-                    <select x-model="form.category" aria-label="Kategori Postingan" class="input" style="width:100%; font-size:13px; padding:9px 10px; border-radius:8px; border:1px solid #d1d5db;">
+                    <select x-model="form.category" @change="triggerAutoSave()" aria-label="Kategori Postingan" class="input" style="width:100%; font-size:13px; padding:9px 10px; border-radius:8px; border:1px solid #d1d5db;">
                         <template x-for="cat in uniqueCategories" :key="cat">
                             <option :value="cat" x-text="cat" :selected="form.category === cat"></option>
                         </template>
@@ -473,7 +478,7 @@ export const editorForm = `
                     <button type="button" @click="openManager('tag')" class="text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 min-h-[32px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors active:scale-95" title="Kelola Tags">Kelola</button>
                 </div>
                 
-                <input x-model="form.tags" aria-label="Tags Artikel" class="input" placeholder="Pisahkan dengan koma (,)" style="width:100%; font-size:13px; padding:9px 10px; border-radius:8px; border:1px solid #d1d5db; margin-bottom:10px; box-sizing:border-box;">
+                <input x-model="form.tags" @input="triggerAutoSave()" aria-label="Tags Artikel" class="input" placeholder="Pisahkan dengan koma (,)" style="width:100%; font-size:13px; padding:9px 10px; border-radius:8px; border:1px solid #d1d5db; margin-bottom:10px; box-sizing:border-box;">
                 
                 <div style="display:flex; flex-wrap:wrap; gap:6px; max-height:120px; overflow-y:auto;">
                     <template x-for="tag in uniqueTags.slice(0, 15)" :key="tag">

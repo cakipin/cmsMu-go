@@ -2,9 +2,12 @@ import { Hono } from "hono";
 import { getDb } from "@cmsmu/db";
 import { pages, settings, locales } from "@cmsmu/db";
 import { eq, asc } from "drizzle-orm";
-import { clearGlobalDataCache } from "../../modules/public/helpers";
+import { purgePublicHtmlCache } from "../../modules/public/helpers";
+import { invalidatePublicApiCache } from "../../modules/public/public-api.router";
 import { verify } from "hono/jwt";
 import { getJwtSecret } from "../../modules/users/auth.helper";
+import { normalizeUserRole } from "../../middleware/rbac";
+import { isTokenRevoked } from "@cmsmu/core";
 
 type Bindings = {
   DB: D1Database;
@@ -18,7 +21,7 @@ const themeEditorRouter = new Hono<{ Bindings: Bindings }>();
 
 const THEME_EDITOR_ROLES = ["superadmin", "admin", "editor"];
 
-/** Ambil role dari JWT (Authorization Bearer / cookie labmu_token). Null jika tidak valid. */
+/** Ambil role dari JWT (Authorization Bearer / cookie labmu_token) + cek revocation. Null jika tidak valid. */
 async function getEditorRole(c: any): Promise<string | null> {
   const authHeader = c.req.header("Authorization");
   let token = authHeader ? authHeader.replace(/^Bearer\s+/i, "").trim() : "";
@@ -27,7 +30,11 @@ async function getEditorRole(c: any): Promise<string | null> {
     for (const raw of parts) {
       const p = raw.trim();
       if (p.indexOf("labmu_token=") === 0) {
-        token = decodeURIComponent(p.substring(12));
+        try {
+          token = decodeURIComponent(p.substring(12));
+        } catch {
+          return null;
+        }
         break;
       }
     }
@@ -36,7 +43,17 @@ async function getEditorRole(c: any): Promise<string | null> {
   try {
     const payload: any = await verify(token, getJwtSecret(c.env), "HS256");
     if (!payload || !payload.id) return null;
-    return String(payload.role || "").toLowerCase();
+    if (
+      await isTokenRevoked(
+        c.env,
+        payload.id,
+        typeof payload.iat === "number" ? payload.iat : undefined,
+        typeof payload.iatMs === "number" ? payload.iatMs : undefined
+      )
+    ) {
+      return null;
+    }
+    return normalizeUserRole(payload.role);
   } catch {
     return null;
   }
@@ -83,6 +100,7 @@ themeEditorRouter.get("/locales", async c => {
         })
         .from(locales)
         .where(eq(locales.isActive, 1))
+        .limit(50)
         .all();
     } catch {
       items = [];
@@ -240,7 +258,8 @@ themeEditorRouter.get("/pages", async c => {
     const results = await db
       .select({ id: pages.id, title: pages.title, slug: pages.slug })
       .from(pages)
-      .orderBy(asc(pages.title));
+      .orderBy(asc(pages.title))
+      .limit(100);
 
     const settingRow = await db
       .select({ value: settings.value })
@@ -266,7 +285,8 @@ themeEditorRouter.post("/set-homepage", async c => {
     return c.json({ error: "Akses Ditolak: Memerlukan role superadmin/admin/editor" }, 403);
   }
   try {
-    const { slug } = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    const slug = body?.slug;
     if (!slug) return c.json({ error: "Slug required" }, 400);
 
     const db = getDb(c.env.DB);
@@ -291,7 +311,9 @@ themeEditorRouter.post("/set-homepage", async c => {
       }
     } catch (e) {}
 
-    clearGlobalDataCache(c.env.CACHE || c.env.cmsmu_cache || c.env.WIKIMU_CACHE);
+    await purgePublicHtmlCache(c.env, { slugs: [slug, "home"] });
+    await invalidatePublicApiCache(c.env as any, "pages:");
+    await invalidatePublicApiCache(c.env as any, "meta:settings");
 
     return c.json({ success: true, homeSlug: slug, activeHomeSlug: slug });
   } catch (e: any) {
@@ -305,7 +327,10 @@ themeEditorRouter.post("/page", async c => {
     return c.json({ error: "Akses Ditolak: Memerlukan role superadmin/admin/editor" }, 403);
   }
   try {
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const { slug, body: content, setAsHome } = body;
     if (!slug) return c.json({ error: "Slug required" }, 400);
 
@@ -375,8 +400,10 @@ themeEditorRouter.post("/page", async c => {
       }
     }
 
-    // Bersihkan cache Edge & In-Memory agar perubahan langsung tampil di halaman live
-    clearGlobalDataCache(c.env.CACHE || c.env.cmsmu_cache || c.env.WIKIMU_CACHE);
+    // Bersihkan seluruh cache HTML KV Epoch + Global Data + Public API Pages agar perubahan langsung live
+    await purgePublicHtmlCache(c.env, { slugs: [slug, "home"] });
+    await invalidatePublicApiCache(c.env as any, "pages:");
+    await invalidatePublicApiCache(c.env as any, "meta:settings");
 
     return c.json({ success: true });
   } catch (e: any) {

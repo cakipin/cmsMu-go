@@ -31,7 +31,7 @@ export const customEditorStyles = `
                 padding: 6px 14px !important;
                 font-size: 12px !important;
                 font-weight: 500 !important;
-                color: #64748b !important;
+                color: #475569 !important;
                 background: #f1f5f9 !important;
                 cursor: pointer !important;
                 transition: all 0.15s ease !important;
@@ -256,7 +256,7 @@ export const customEditorStyles = `
                 background: #f8fafc !important;
                 border-top: 1px solid #e2e8f0 !important;
                 font-size: 12px !important;
-                color: #64748b !important;
+                color: #475569 !important;
                 box-sizing: border-box !important;
             }
             .editor-status-badge {
@@ -272,7 +272,7 @@ export const customEditorStyles = `
             }
             .editor-status-muted {
                 font-size: 11px !important;
-                color: #94a3b8 !important;
+                color: #475569 !important;
             }
 
             .modern-editor-content { font-family: inherit; }

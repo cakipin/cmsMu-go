@@ -11,13 +11,25 @@ import { requireMinRole } from "../../middleware/rbac";
 
 const theme = new Hono<{ Bindings: any }>();
 
+function buildThemePreviewDataUri(name: string): string {
+  const safeLabel = String(name || "Theme")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .slice(0, 40);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="#1e293b"/><rect x="24" y="24" width="552" height="48" rx="8" fill="#0f172a"/><circle cx="48" cy="48" r="7" fill="#ef4444"/><circle cx="70" cy="48" r="7" fill="#f59e0b"/><circle cx="92" cy="48" r="7" fill="#10b981"/><text x="300" y="220" text-anchor="middle" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="28" font-weight="700">${safeLabel}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 // GET: List Themes (Auto-reconcile with discovered themes in codebase - RBAC: Minimal Editor)
 theme.get("/", requireMinRole("editor"), async c => {
   try {
     const db = getDb(c.env.DB);
     let dbThemes = await db
       .select({ id: themes.id, active: themes.active })
-      .from(themes);
+      .from(themes)
+      .limit(100);
 
     // Auto-reconcile: Daftarkan tema baru yang ada di kode ke database D1 secara idempotent
     const missingThemes = availableThemes.filter(
@@ -47,7 +59,8 @@ theme.get("/", requireMinRole("editor"), async c => {
 
       dbThemes = await db
         .select({ id: themes.id, active: themes.active })
-        .from(themes);
+        .from(themes)
+        .limit(100);
     }
 
     let data = availableThemes.map(t => {
@@ -56,7 +69,7 @@ theme.get("/", requireMinRole("editor"), async c => {
         ...t,
         active: dbEntry ? dbEntry.active === 1 : false,
         deleted: dbEntry ? dbEntry.active === -1 : false,
-        thumbnail: `https://placehold.co/600x400/2563eb/ffffff?text=${encodeURIComponent(t.name)}`,
+        thumbnail: buildThemePreviewDataUri(t.name),
       };
     });
 
@@ -69,48 +82,50 @@ theme.get("/", requireMinRole("editor"), async c => {
   }
 });
 
-// POST: Activate Theme (RBAC: Minimal Admin)
+// POST: Activate Theme (RBAC: Minimal Admin — Validasi tema sebelum deaktivasi massal)
 theme.post("/activate", requireMinRole("admin"), async c => {
   try {
-    const body = await c.req.json();
-    const targetId = body.theme_id || body.themeId;
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, message: "Payload JSON tidak valid" }, 400);
+    }
+    const targetId = String(body.theme_id || body.themeId || "").trim();
 
     if (!targetId)
       return c.json({ success: false, message: "ID Tema kosong" }, 400);
 
     const db = getDb(c.env.DB);
 
-    // 1. Matikan semua tema dulu (Set active = 0)
-    await db.update(themes).set({ active: 0 }).run();
-
-    // 2. Cek apakah tema target sudah ada di DB?
+    // 1. Validasi keberadaan tema target TERLEBIH DAHULU sebelum menonaktifkan tema aktif
     const exists = await db
       .select({ id: themes.id })
       .from(themes)
       .where(eq(themes.id, targetId))
       .get();
+    const registryInfo = availableThemes.find(t => t.id === targetId);
 
-    if (!exists) {
-      const info = availableThemes.find(t => t.id === targetId);
+    if (!exists && !registryInfo) {
+      return c.json(
+        { success: false, message: "Tema tidak ditemukan di registry" },
+        404
+      );
+    }
 
-      if (info) {
-        await db
-          .insert(themes)
-          .values({
-            id: info.id,
-            name: info.name,
-            description: info.description || "",
-            author: info.author || "",
-            version: info.version || "",
-            active: 1,
-          })
-          .run();
-      } else {
-        return c.json(
-          { success: false, message: "Tema tidak ditemukan di registry" },
-          404
-        );
-      }
+    // 2. Matikan semua tema dulu (Set active = 0) lalu aktifkan target
+    await db.update(themes).set({ active: 0 }).run();
+
+    if (!exists && registryInfo) {
+      await db
+        .insert(themes)
+        .values({
+          id: registryInfo.id,
+          name: registryInfo.name,
+          description: registryInfo.description || "",
+          author: registryInfo.author || "",
+          version: registryInfo.version || "",
+          active: 1,
+        })
+        .run();
     } else {
       await db
         .update(themes)

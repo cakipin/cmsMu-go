@@ -46,13 +46,20 @@ app.use(
   cors({
     origin: origin => {
       if (!origin) return "*";
-      if (
-        origin.includes("cms.labmu.dev") ||
-        origin.includes("localhost") ||
-        origin.includes("127.0.0.1") ||
-        origin.includes("cmsmu.pages.dev")
-      ) {
-        return origin;
+      try {
+        const parsed = new URL(origin);
+        const host = parsed.hostname.toLowerCase();
+        if (
+          host === "cms.labmu.dev" ||
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          host === "cmsmu.pages.dev" ||
+          host.endsWith(".cmsmu.pages.dev")
+        ) {
+          return origin;
+        }
+      } catch {
+        return null;
       }
       return null;
     },
@@ -60,13 +67,16 @@ app.use(
   })
 );
 
-// 1B. SEO CANONICAL TRAILING SLASH REDIRECT (/slug/ -> /slug)
+// 1B. SEO CANONICAL TRAILING SLASH REDIRECT (/slug/ -> /slug) — Hanya untuk GET/HEAD (tidak merusak POST/PUT/DELETE)
 app.use("*", async (c, next) => {
-  const url = new URL(c.req.url);
-  const pathname = url.pathname;
-  if (pathname.length > 1 && pathname.endsWith("/")) {
-    url.pathname = pathname.slice(0, -1);
-    return c.redirect(url.toString(), 301);
+  const method = c.req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD") {
+    const url = new URL(c.req.url);
+    const pathname = url.pathname;
+    if (pathname.length > 1 && pathname.endsWith("/")) {
+      url.pathname = pathname.slice(0, -1);
+      return c.redirect(url.toString(), 301);
+    }
   }
   return await next();
 });
@@ -116,6 +126,7 @@ app.use("/api/*", async (c, next) => {
     path.startsWith("/api/addons/ota/clients/report-status") ||
     path.startsWith("/api/addons/ota/clients/register") ||
     path.startsWith("/api/addons/ota/clients/heartbeat") ||
+    path.startsWith("/api/telemetry/") ||
     path === "/api/health" ||
     path === "/api/stats/ping" ||
     path.startsWith("/api/stats/view/") ||
@@ -129,6 +140,7 @@ app.use("/api/*", async (c, next) => {
         path.startsWith("/api/contents") ||
         path.startsWith("/api/comments") ||
         path.startsWith("/api/theme-editor") ||
+        path === "/api/menus" ||
         path === "/api/settings"));
 
   if (isWhitelisted) return await next();
@@ -220,14 +232,37 @@ app.get("/media/*", async c => {
   try {
     const key = c.req.path.replace("/media/", "");
     if (!key) return c.notFound();
+    let decodedKey = "";
+    try {
+      decodedKey = decodeURIComponent(key);
+    } catch {
+      return c.text("Bad Request: Malformed URI", 400);
+    }
+    if (decodedKey.includes("..") || decodedKey.includes("\\") || decodedKey.includes("\0")) {
+      return c.text("Bad Request: Invalid path", 400);
+    }
     const bucket = getBucket(c.env);
     if (!bucket) return c.text("Bucket Config Error", 500);
-    const object = await bucket.get(decodeURIComponent(key));
+    const object = await bucket.get(decodedKey);
     if (!object) return c.text("File not found", 404);
     const headers = new Headers();
     object.writeHttpMetadata(headers as any);
     headers.set("etag", object.httpEtag);
     headers.set("Cache-Control", "public, max-age=31536000");
+    headers.set("X-Content-Type-Options", "nosniff");
+    const ct = (headers.get("Content-Type") || "").toLowerCase();
+    const isSafeRaster =
+      ct === "image/jpeg" ||
+      ct === "image/png" ||
+      ct === "image/webp" ||
+      ct === "image/gif" ||
+      ct === "image/avif";
+    if (!isSafeRaster) {
+      headers.set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+      if (ct.includes("html") || ct.includes("javascript") || ct.includes("xml")) {
+        headers.set("Content-Disposition", "attachment");
+      }
+    }
     return new Response(object.body as any, { headers });
   } catch (e: any) {
     return c.text(e.message, 500);

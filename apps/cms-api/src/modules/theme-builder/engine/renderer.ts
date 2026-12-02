@@ -6,6 +6,27 @@
  */
 
 import { escapeHtml } from "../render";
+import { cleanArticleContent } from "../../../themes/default/utils";
+
+/** Sanitasi protokol href agar bebas dari javascript:/vbscript:/data: XSS */
+function safeHref(value: unknown, fallback = "#"): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) return fallback;
+  if (raw.startsWith("/") || raw.startsWith("#")) return escapeHtml(raw);
+  if (/^(https?:|mailto:|tel:)/i.test(raw)) return escapeHtml(raw);
+  return fallback;
+}
+
+/** Sanitasi URL untuk inline CSS background-image url('...') */
+function safeCssUrl(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (/[()'"\\\r\n]/.test(raw)) return "";
+  if (raw.startsWith("/") || /^https?:\/\//i.test(raw)) {
+    return escapeHtml(raw);
+  }
+  return "";
+}
 
 /** Hanya izinkan #hex, rgb()/rgba(), hsl()/hsla(), atau nama warna. Selain itu → fallback. */
 function safeCssColor(value: unknown, fallback: string): string {
@@ -114,7 +135,7 @@ export function renderBlockToHtml(
       const menuHtml = navItemsList
         .map(
           (m: any) => `
-          <a href="${escapeHtml(m.url || "/")}" class="cmsmu-nav-link hover:opacity-80 transition-opacity" style="font-size: 0.875rem; font-weight: 600; color: ${textColor}; text-decoration: none; padding: 0.35rem 0.6rem; border-radius: 0.375rem; white-space: nowrap;">
+          <a href="${safeHref(m.url, "/")}" class="cmsmu-nav-link hover:opacity-80 transition-opacity" style="font-size: 0.875rem; font-weight: 600; color: ${textColor}; text-decoration: none; padding: 0.35rem 0.6rem; border-radius: 0.375rem; white-space: nowrap;">
             ${escapeHtml(m.label || "")}
           </a>
         `
@@ -124,7 +145,7 @@ export function renderBlockToHtml(
       const mobileMenuLinksHtml = navItemsList
         .map(
           (m: any) => `
-          <a href="${escapeHtml(m.url || "/")}" class="cmsmu-nav-link" style="display: flex; align-items: center; justify-content: space-between; padding: 0.65rem 0.85rem; font-size: 0.875rem; font-weight: 600; color: ${textColor}; text-decoration: none; border-radius: 0.5rem;">
+          <a href="${safeHref(m.url, "/")}" class="cmsmu-nav-link" style="display: flex; align-items: center; justify-content: space-between; padding: 0.65rem 0.85rem; font-size: 0.875rem; font-weight: 600; color: ${textColor}; text-decoration: none; border-radius: 0.5rem;">
             <span>${escapeHtml(m.label || "")}</span>
             <i class="fas fa-chevron-right" style="font-size: 10px; opacity: 0.6;"></i>
           </a>
@@ -135,7 +156,7 @@ export function renderBlockToHtml(
       const rawCtaHtml =
         p.showCta !== "no" && p.ctaText
           ? `
-        <a href="${escapeHtml(p.ctaUrl || "/admin")}" class="cmsmu-guest-cta-btn hover:bg-emerald-800 shadow-sm" style="display: inline-flex; align-items: center; justify-content: center; padding: 0.5rem 1rem; min-height: 40px; font-size: 0.75rem; font-weight: 700; color: #ffffff; background-color: #047857; border-radius: 9999px; text-decoration: none; transition: background 0.2s; white-space: nowrap;">
+        <a href="${safeHref(p.ctaUrl, "/admin")}" class="cmsmu-guest-cta-btn hover:bg-emerald-800 shadow-sm" style="display: inline-flex; align-items: center; justify-content: center; padding: 0.5rem 1rem; min-height: 40px; font-size: 0.75rem; font-weight: 700; color: #ffffff; background-color: #047857; border-radius: 9999px; text-decoration: none; transition: background 0.2s; white-space: nowrap;">
           ${escapeHtml(p.ctaText)}
         </a>
       `
@@ -287,21 +308,21 @@ export function renderBlockToHtml(
       </style>
       <div class="${positionClass} cmsmu-header-outer w-full" style="${headerContainerStyle}">
         <header class="w-full cmsmu-site-header ${isLightDefaultBg ? "cmsmu-header-light-bg" : ""}" style="${headerBoxStyle}">
-          <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4" style="max-width: 1280px; margin: 0 auto; padding: 0 1.5rem; height: ${heightPx}; display: flex; align-items: center; justify-content: space-between; gap: 1rem; box-sizing: border-box;">
-            <a href="/" class="flex items-center gap-3" style="display: flex; align-items: center; gap: 0.75rem; text-decoration: none;">
+          <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4" style="max-width: 1280px; margin: 0 auto; padding: 0 1rem; height: ${heightPx}; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; box-sizing: border-box;">
+            <a href="/" class="flex items-center gap-2 sm:gap-3 min-w-0" style="display: flex; align-items: center; gap: 0.5rem; min-width: 0; text-decoration: none;">
               ${
                 p.logoImage
-                  ? `<img src="${escapeHtml(p.logoImage)}" alt="${escapeHtml(p.siteTitle || "Logo")}" class="h-10 w-auto object-contain" style="max-height: 44px; height: 44px; width: auto; object-fit: contain; display: block;">`
-                  : `<div class="w-10 h-10 rounded-xl bg-emerald-600 text-white font-extrabold flex items-center justify-center text-lg" style="width: 40px; height: 40px; border-radius: 12px; background-color: #059669; color: #ffffff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 1.125rem;">${escapeHtml((p.siteTitle || "C").charAt(0))}</div>`
+                  ? `<img src="${escapeHtml(p.logoImage)}" alt="${escapeHtml(p.siteTitle || "Logo")}" class="h-9 sm:h-10 w-auto object-contain shrink-0" style="max-height: 40px; height: 40px; width: auto; object-fit: contain; display: block; flex-shrink: 0;">`
+                  : `<div class="w-10 h-10 rounded-xl bg-emerald-600 text-white font-extrabold flex items-center justify-center text-lg shrink-0" style="width: 40px; height: 40px; border-radius: 12px; background-color: #059669; color: #ffffff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 1.125rem; flex-shrink: 0;">${escapeHtml((p.siteTitle || "C").charAt(0))}</div>`
               }
-              <span class="cmsmu-brand-title text-xl font-black tracking-tight" style="font-size: 1.25rem; font-weight: 900; color: ${titleColor}; letter-spacing: -0.025em;">
+              <span class="cmsmu-brand-title text-lg sm:text-xl font-black tracking-tight truncate" style="font-size: 1.125rem; font-weight: 900; color: ${titleColor}; letter-spacing: -0.025em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                 ${escapeHtml(p.siteTitle || "cmsMu")}${p.siteTitleHighlight ? `<span style="color: ${isBgDark ? "#34d399" : "#059669"}; margin-left: 0.25rem;">${escapeHtml(p.siteTitleHighlight)}</span>` : ""}
               </span>
             </a>
             <nav class="cmsmu-nav-desktop">
               ${menuHtml || `<span class="text-xs italic" style="font-size: 0.75rem; color: ${textColor}; opacity: 0.6; font-style: italic;">Menu Navigasi</span>`}
             </nav>
-            <div class="flex items-center gap-2 sm:gap-3" style="display: flex; align-items: center; gap: 0.65rem;">
+            <div class="flex items-center gap-1.5 sm:gap-3 shrink-0" style="display: flex; align-items: center; gap: 0.45rem; flex-shrink: 0;">
               ${themeToggleHtml}
               ${rawCtaHtml}
               ${userDropdownHtml}
@@ -369,13 +390,14 @@ export function renderBlockToHtml(
     }
 
     case "Hero": {
-      const bgStyle = p.backgroundImage
-        ? `background-image: url('${escapeHtml(p.backgroundImage)}'); background-size: cover; background-position: center;`
+      const safeHeroBg = safeCssUrl(p.backgroundImage);
+      const bgStyle = safeHeroBg
+        ? `background-image: url('${safeHeroBg}'); background-size: cover; background-position: center;`
         : `background-image: radial-gradient(rgba(148,163,184,0.35) 1px, transparent 1px); background-size: 20px 20px;`;
 
       return `
       <section class="cmsmu-block-surface relative overflow-hidden pt-20 pb-16 lg:pt-28 lg:pb-24 bg-slate-50 border-b border-slate-200" style="${bgStyle}; padding: 4.5rem 1.5rem; position: relative; border-bottom: 1px solid #e2e8f0; text-align: center; box-sizing: border-box; background-color: #f8fafc;">
-        ${p.backgroundImage ? `<div class="cmsmu-hero-overlay absolute inset-0 z-0 bg-white/80 backdrop-blur-sm" style="position: absolute; inset: 0; background-color: rgba(255,255,255,0.8); backdrop-filter: blur(4px);"></div>` : ""}
+        ${safeHeroBg ? `<div class="cmsmu-hero-overlay absolute inset-0 z-0 bg-white/80 backdrop-blur-sm" style="position: absolute; inset: 0; background-color: rgba(255,255,255,0.8); backdrop-filter: blur(4px);"></div>` : ""}
         <div class="relative z-10 mx-auto max-w-7xl px-4 text-center sm:px-6 lg:px-8" style="position: relative; z-index: 10; max-width: 1280px; margin: 0 auto; box-sizing: border-box;">
           ${
             p.badgeText
@@ -391,12 +413,12 @@ export function renderBlockToHtml(
           <div class="flex flex-col justify-center gap-4 sm:flex-row" style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 1rem;">
             ${
               p.primaryButtonText
-                ? `<a href="${escapeHtml(p.primaryButtonLink || "#")}" class="inline-flex items-center justify-center px-8 py-3.5 text-base font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-full shadow-lg shadow-emerald-700/30 transition-all" style="display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 2rem; font-size: 1rem; font-weight: 700; color: #ffffff; background-color: #047857; border-radius: 9999px; text-decoration: none; box-shadow: 0 10px 15px -3px rgba(4,120,87,0.3);">${escapeHtml(p.primaryButtonText)}</a>`
+                ? `<a href="${safeHref(p.primaryButtonLink, "#")}" class="inline-flex items-center justify-center px-8 py-3.5 text-base font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-full shadow-lg shadow-emerald-700/30 transition-all" style="display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 2rem; font-size: 1rem; font-weight: 700; color: #ffffff; background-color: #047857; border-radius: 9999px; text-decoration: none; box-shadow: 0 10px 15px -3px rgba(4,120,87,0.3);">${escapeHtml(p.primaryButtonText)}</a>`
                 : ""
             }
             ${
               p.secondaryButtonText
-                ? `<a href="${escapeHtml(p.secondaryButtonLink || "#")}" class="cmsmu-btn-secondary inline-flex items-center justify-center px-8 py-3.5 text-base font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-full transition-all" style="display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 2rem; font-size: 1rem; font-weight: 700; color: #334155; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 9999px; text-decoration: none;">${escapeHtml(p.secondaryButtonText)}</a>`
+                ? `<a href="${safeHref(p.secondaryButtonLink, "#")}" class="cmsmu-btn-secondary inline-flex items-center justify-center px-8 py-3.5 text-base font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-full transition-all" style="display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 2rem; font-size: 1rem; font-weight: 700; color: #334155; background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 9999px; text-decoration: none;">${escapeHtml(p.secondaryButtonText)}</a>`
                 : ""
             }
           </div>
@@ -425,7 +447,7 @@ export function renderBlockToHtml(
               ` : `<span class="cmsmu-text-primary text-lg font-extrabold text-slate-700 tracking-tight" style="font-size: 1.125rem; font-weight: 800; color: #334155; letter-spacing: -0.02em;">${escapeHtml(pt.name)}</span>`;
 
               return pt.url ? `
-                <a href="${escapeHtml(pt.url)}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center hover:opacity-100 transition-opacity" style="display: flex; align-items: center; justify-content: center; text-decoration: none;" title="Kunjungi ${escapeHtml(pt.name)}">
+                <a href="${safeHref(pt.url, "#")}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-center hover:opacity-100 transition-opacity" style="display: flex; align-items: center; justify-content: center; text-decoration: none;" title="Kunjungi ${escapeHtml(pt.name)}">
                   ${innerHtml}
                 </a>
               ` : `
@@ -471,7 +493,7 @@ export function renderBlockToHtml(
             <h2 class="cmsmu-text-primary text-3xl md:text-4xl font-bold text-slate-900 mb-4" style="font-size: 2rem; font-weight: 800; color: #0f172a; margin-bottom: 1rem;">${escapeHtml(p.title || "Fitur Unggulan")}</h2>
             <p class="cmsmu-text-secondary text-lg text-slate-600" style="font-size: 1.125rem; color: #475569; margin: 0;">${escapeHtml(p.description || "Solusi lengkap dan terintegrasi untuk publikasi modern.")}</p>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-8" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 2rem;">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-8" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 2rem;">
             ${featureItems}
           </div>
         </div>
@@ -523,7 +545,7 @@ export function renderBlockToHtml(
             <h2 class="cmsmu-text-primary text-3xl md:text-4xl font-bold text-slate-900 mb-4" style="font-size: 2rem; font-weight: 800; color: #0f172a; margin-bottom: 1rem;">${escapeHtml(p.title || "Dipercaya Pengelola Website")}</h2>
             <p class="cmsmu-text-secondary text-base text-slate-600" style="font-size: 1rem; color: #475569; margin: 0;">${escapeHtml(p.subtitle || "Ulasan dan pengalaman para redaktur.")}</p>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-8" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2rem;">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-8" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 2rem;">
             ${cards}
           </div>
         </div>
@@ -566,7 +588,7 @@ export function renderBlockToHtml(
             const postCategory = escapeHtml(item.category || "Berita");
             const postDate = item.created_at ? new Date(item.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "Terbaru";
             const postImg = item.featured_image || item.featuredImage || "";
-            const postUrl = item.url || `/${postSlug}`;
+            const postUrl = item.url ? safeHref(item.url, "#") : `/${postSlug}`;
 
             return `
               <article class="cmsmu-block-card group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition-all hover:shadow-md" style="border: 1px solid #e2e8f0; border-radius: 1rem; overflow: hidden; background-color: #ffffff; display: flex; flex-direction: column; box-sizing: border-box;">
@@ -600,12 +622,12 @@ export function renderBlockToHtml(
               <p class="cmsmu-text-secondary text-lg text-slate-600" style="font-size: 1.125rem; color: #475569; margin: 0;">${escapeHtml(p.description || "Ikuti perkembangan terbaru dan artikel pilihan.")}</p>
             </div>
             <div>
-              <a href="${escapeHtml(p.viewAllLink || "/berita")}" class="inline-flex items-center gap-2 font-semibold text-emerald-700 hover:text-emerald-800" style="display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; color: #047857; text-decoration: none;">
+              <a href="${safeHref(p.viewAllLink, "/berita")}" class="inline-flex items-center gap-2 font-semibold text-emerald-700 hover:text-emerald-800" style="display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; color: #047857; text-decoration: none;">
                 ${escapeHtml(p.viewAllText || "Lihat Semua Artikel")} &rarr;
               </a>
             </div>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2rem;">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 2rem;">
             ${cardsHtml}
           </div>
         </div>
@@ -628,8 +650,8 @@ export function renderBlockToHtml(
             ${escapeHtml(p.title || "Top Stories")}
           </span>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; min-height: 380px;">
-          <div class="md:col-span-2 bg-slate-900 rounded-2xl overflow-hidden text-white p-8 flex flex-col justify-end relative shadow-sm" style="background-color: #0f172a; border-radius: 1rem; color: #ffffff; padding: 2rem; display: flex; flex-direction: column; justify-content: flex-end; min-height: 320px; box-sizing: border-box; ${heroPost?.featured_image ? `background-image: linear-gradient(to top, rgba(15,23,42,0.95), rgba(15,23,42,0.4)), url('${escapeHtml(heroPost.featured_image)}'); background-size: cover; background-position: center;` : ""}">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1.5rem; min-height: 380px;">
+          <div class="md:col-span-2 bg-slate-900 rounded-2xl overflow-hidden text-white p-8 flex flex-col justify-end relative shadow-sm" style="background-color: #0f172a; border-radius: 1rem; color: #ffffff; padding: 2rem; display: flex; flex-direction: column; justify-content: flex-end; min-height: 320px; box-sizing: border-box; ${safeCssUrl(heroPost?.featured_image) ? `background-image: linear-gradient(to top, rgba(15,23,42,0.95), rgba(15,23,42,0.4)), url('${safeCssUrl(heroPost?.featured_image)}'); background-size: cover; background-position: center;` : ""}">
             <span class="px-3 py-1 rounded bg-emerald-600 text-white text-xs font-bold w-fit mb-3" style="background-color: #059669; color: #ffffff; font-size: 0.75rem; font-weight: 700; padding: 0.25rem 0.75rem; border-radius: 0.25rem; width: fit-content; margin-bottom: 0.75rem;">${escapeHtml(heroPost?.category || "Sorotan Utama")}</span>
             <h3 class="text-2xl font-black" style="font-size: 1.5rem; font-weight: 900; margin: 0; line-height: 1.3;">
               <a href="${heroPost ? `/${escapeHtml(heroPost.slug)}` : "#"}" style="color: #ffffff; text-decoration: none;">
@@ -671,7 +693,7 @@ export function renderBlockToHtml(
           <p class="text-lg md:text-xl text-emerald-100 mb-10 max-w-2xl mx-auto leading-relaxed" style="font-size: 1.125rem; color: #d1fae5; margin: 0 auto 2.5rem; max-width: 42rem; line-height: 1.625;">${escapeHtml(p.description || "Mulai terbitkan artikel dan kelola konten digital Anda sekarang.")}</p>
           ${
             p.buttonText
-              ? `<a href="${escapeHtml(p.buttonLink || "/admin")}" class="inline-flex items-center justify-center px-8 py-4 text-base font-bold text-emerald-900 bg-white hover:bg-emerald-50 rounded-full shadow-xl transition-all" style="display: inline-flex; align-items: center; justify-content: center; padding: 1rem 2.25rem; font-size: 1rem; font-weight: 700; color: #064e3b; background-color: #ffffff; border-radius: 9999px; text-decoration: none; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);">${escapeHtml(p.buttonText)}</a>`
+              ? `<a href="${safeHref(p.buttonLink, "/admin")}" class="inline-flex items-center justify-center px-8 py-4 text-base font-bold text-emerald-900 bg-white hover:bg-emerald-50 rounded-full shadow-xl transition-all" style="display: inline-flex; align-items: center; justify-content: center; padding: 1rem 2.25rem; font-size: 1rem; font-weight: 700; color: #064e3b; background-color: #ffffff; border-radius: 9999px; text-decoration: none; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);">${escapeHtml(p.buttonText)}</a>`
               : ""
           }
           ${p.footerText ? `<p class="mt-6 text-xs text-emerald-200" style="margin-top: 1.5rem; font-size: 0.75rem; color: #a7f3d0;">${escapeHtml(p.footerText)}</p>` : ""}
@@ -695,7 +717,7 @@ export function renderBlockToHtml(
     }
 
     case "CustomHTML": {
-      return p.html || "";
+      return cleanArticleContent(String(p.html || ""));
     }
 
     case "Spacer": {

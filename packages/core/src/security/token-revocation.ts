@@ -35,15 +35,17 @@ function setRamEntry(key: string, revokedBeforeMs: number): void {
 }
 
 function getScopeKey(env: any, userId: number | string): string {
-  // Pisahkan cache per KV instance (penting untuk isolasi multi-test di Node)
-  const kv = getRevocationKv(env);
-  if (kv && typeof kv === "object") {
-    let kvId = kvScopeIds.get(kv);
-    if (!kvId) {
-      kvId = ++kvScopeSeq;
-      kvScopeIds.set(kv, kvId);
+  // Pisahkan cache per KV atau DB instance (penting untuk isolasi multi-tenant & multi-test di Node)
+  const scopeObj =
+    getRevocationKv(env) ||
+    (env && typeof env === "object" ? env.DB : null);
+  if (scopeObj && typeof scopeObj === "object") {
+    let scopeId = kvScopeIds.get(scopeObj);
+    if (!scopeId) {
+      scopeId = ++kvScopeSeq;
+      kvScopeIds.set(scopeObj, scopeId);
     }
-    return `${kvId}:${String(userId)}`;
+    return `${scopeId}:${String(userId)}`;
   }
   return `mem:${String(userId)}`;
 }

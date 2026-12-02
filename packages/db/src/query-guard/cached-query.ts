@@ -68,7 +68,7 @@ export interface CachedQueryInstance {
   get<T>(
     key: string,
     loader: () => Promise<T>,
-    options?: { ttlSeconds?: number }
+    options?: { ttlSeconds?: number; skipKv?: boolean; skipKvOnNull?: boolean }
   ): Promise<T>;
   paginate<T>(
     key: string,
@@ -154,12 +154,13 @@ export function createCachedQuery(
   async function get<T>(
     key: string,
     loader: () => Promise<T>,
-    options?: { ttlSeconds?: number }
+    options?: { ttlSeconds?: number; skipKv?: boolean; skipKvOnNull?: boolean }
   ): Promise<T> {
     const fullKey = resolveKey(key);
     const now = Date.now();
     const effectiveTtl = Math.max(1, options?.ttlSeconds ?? defaultTtlSeconds);
     const effectiveRamTtl = Math.min(effectiveTtl, defaultRamTtlSeconds);
+    const useKv = Boolean(kv) && options?.skipKv !== true;
 
     // 1. Cek L1 Isolate RAM (< 0.1ms)
     const l1 = readFromRam<T>(fullKey, now);
@@ -169,7 +170,7 @@ export function createCachedQuery(
     }
 
     // 2. Cek L2 Cloudflare KV (~15ms, graceful fallback jika KV gagal)
-    if (kv && typeof kv.get === "function") {
+    if (useKv && kv && typeof kv.get === "function") {
       try {
         const rawKv = await kv.get(fullKey);
         if (rawKv !== null && rawKv !== undefined) {
@@ -190,8 +191,9 @@ export function createCachedQuery(
     // Simpan ke L1 RAM
     writeToRam(fullKey, freshData, effectiveRamTtl, now);
 
-    // Simpan ke L2 KV (TTL minimal 60 detik sesuai spesifikasi Cloudflare KV)
-    if (kv && typeof kv.put === "function" && freshData !== undefined) {
+    // Simpan ke L2 KV (TTL minimal 60 detik sesuai spesifikasi Cloudflare KV; hindari cache-busting write pada null/search)
+    const skipNull = options?.skipKvOnNull === true && freshData === null;
+    if (useKv && !skipNull && kv && typeof kv.put === "function" && freshData !== undefined) {
       const kvTtl = Math.max(MIN_KV_TTL_SECONDS, effectiveTtl);
       try {
         await kv.put(fullKey, JSON.stringify(freshData), {
@@ -267,11 +269,19 @@ export function createCachedQuery(
 
     if (kv && typeof kv.list === "function" && typeof kv.delete === "function") {
       try {
-        const listed = await kv.list({ prefix: cleanPrefix });
-        if (listed && Array.isArray(listed.keys)) {
-          for (const item of listed.keys) {
-            await kv.delete(item.name);
-            removedCount += 1;
+        // Bounded to 25 keys + concurrent delete agar tidak menabrak batas 50 subrequest Worker
+        const listed = await kv.list({ prefix: cleanPrefix, limit: 25 });
+        if (listed && Array.isArray(listed.keys) && listed.keys.length > 0) {
+          const batch = listed.keys.slice(0, 25);
+          const outcomes = await Promise.allSettled(
+            batch.map(item => kv.delete(item.name))
+          );
+          for (const outcome of outcomes) {
+            if (outcome.status === "fulfilled") {
+              removedCount += 1;
+            } else {
+              stats.kvErrors += 1;
+            }
           }
         }
       } catch {

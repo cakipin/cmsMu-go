@@ -151,7 +151,7 @@ export function renderSingle(ctx: ThemeContext): string {
         <a href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(postUrl)}" target="_blank" rel="noopener" style="background: #1877f2; color: #fff; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1rem;" title="Bagikan ke Facebook">
           <i class="fab fa-facebook-f"></i>
         </a>
-        <button type="button" onclick="var b=this; navigator.clipboard.writeText(window.location.href).then(function(){ b.innerHTML='<i class=\'fas fa-check\'></i>'; b.style.background='#0d9488'; b.style.color='#fff'; setTimeout(function(){ b.innerHTML='<i class=\'fas fa-link\'></i>'; b.style.background='var(--border-subtle)'; b.style.color='var(--text-primary)'; }, 2000); });" style="background: var(--border-subtle); color: var(--text-primary); border: none; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s;" title="Salin Tautan">
+        <button type="button" onclick="var b=this; if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(window.location.href).then(function(){ b.innerHTML='<i class=\'fas fa-check\'></i>'; b.style.background='#0d9488'; b.style.color='#fff'; setTimeout(function(){ b.innerHTML='<i class=\'fas fa-link\'></i>'; b.style.background='var(--border-subtle)'; b.style.color='var(--text-primary)'; }, 2000); }).catch(function(){});}" style="background: var(--border-subtle); color: var(--text-primary); border: none; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s;" title="Salin Tautan">
           <i class="fas fa-link"></i>
         </button>
       </div>
@@ -277,7 +277,7 @@ export function renderSingle(ctx: ThemeContext): string {
       <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-primary); margin-bottom: 1.5rem; border-left: 4px solid var(--accent-primary); padding-left: 0.75rem;">
         Tulisan Terkait
       </h3>
-      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1.5rem;">
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 1.5rem;">
         ${relatedPosts
           .slice(0, 3)
           .map(
@@ -308,6 +308,39 @@ export function renderSingle(ctx: ThemeContext): string {
   </div>
 
   <style>
+    .article-body {
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .article-body pre {
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 1rem 1.25rem;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.875rem;
+      line-height: 1.6;
+      margin: 1.5rem 0;
+    }
+    .article-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .article-body pre code {
+      overflow-wrap: normal;
+      word-break: normal;
+      white-space: pre;
+    }
+    .article-body table {
+      display: block;
+      max-width: 100%;
+      overflow-x: auto;
+    }
     .article-body p {
       margin-bottom: 1.5rem;
     }

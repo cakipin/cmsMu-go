@@ -86,7 +86,10 @@ commentsRouter.post("/", requireAuthMiddleware, async c => {
       return c.json({ error: "Autentikasi diperlukan untuk mengirim komentar." }, 401);
     }
 
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON komentar tidak valid." }, 400);
+    }
     const postId = Number(body.post_id || body.postId);
     const content = String(body.content || "").trim();
 
@@ -210,7 +213,8 @@ commentsRouter.patch("/:id", requireMinRole("editor"), async c => {
   if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
 
   try {
-    const { content } = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    const content = body?.content;
     if (!content || String(content).trim() === "") {
       return c.json({ error: "Konten tidak boleh kosong" }, 400);
     }

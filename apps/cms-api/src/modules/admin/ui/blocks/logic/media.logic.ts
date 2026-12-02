@@ -229,8 +229,12 @@ export const mediaLogic: Record<string, any> & ThisType<any> = {
           canvas.toBlob(
             blob => {
               if (!blob) return reject(new Error("Kompresi gagal"));
-              // Buat file baru dari blob
-              const newFile = new File([blob], file.name, {
+              // Sinkronkan ekstensi file agar sesuai MIME aktual (cegah .jpg berisi payload WebP)
+              const outName =
+                outputType === "image/webp"
+                  ? file.name.replace(/\.[^/.]+$/, "") + ".webp"
+                  : file.name;
+              const newFile = new File([blob], outName, {
                 type: outputType,
                 lastModified: Date.now(),
               });

@@ -235,6 +235,9 @@ ${customEditorCleanerMethods}
             }
             this.recalculateCounts(this.form ? this.form.body : '');
             this.autoFillSeo();
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('trigger-autosave'));
+            }
         },
 
         autoFillSeo() {
@@ -265,9 +268,6 @@ ${customEditorCleanerMethods}
             this.autoFillSeo();
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('trigger-autosave'));
-                if (window.__CMS_AUTOSAVE && this.form) {
-                    window.__CMS_AUTOSAVE.trigger(this);
-                }
             }
         },
         

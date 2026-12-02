@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { requireMinRole } from "../../middleware/rbac";
+import { cleanArticleContent } from "../../themes/default/utils";
 
 type Bindings = {
   DB: D1Database;
@@ -6,6 +8,12 @@ type Bindings = {
 };
 
 export const aiRouter = new Hono<{ Bindings: Bindings }>();
+
+// RBAC: Semua endpoint AI membutuhkan minimal role author (mencegah penyalahgunaan kuota AI oleh subscriber/anonim)
+aiRouter.use("/*", requireMinRole("author"));
+
+const MAX_AI_CONTENT_CHARS = 50_000;
+const MAX_AI_TITLE_CHARS = 500;
 
 /**
  * Heuristic fallback function to tidy HTML paragraphs & structure:
@@ -144,7 +152,7 @@ function heuristicTidyContent(rawHtml: string): string {
     }
   }
 
-  return finalHtml;
+  return cleanArticleContent(finalHtml);
 }
 
 /**
@@ -290,9 +298,9 @@ export function sanitizeAndLimitTags(
 // 1. ENDPOINT: AI RAPIKAN PARAGRAF & STRUKTUR SEO
 aiRouter.post("/tidy-content", async c => {
   try {
-    const body = await c.req.json();
-    const rawContent = (body.content || "").trim();
-    const title = (body.title || "").trim();
+    const body = await c.req.json().catch(() => ({}));
+    const rawContent = String(body?.content || "").trim().slice(0, MAX_AI_CONTENT_CHARS);
+    const title = String(body?.title || "").trim().slice(0, MAX_AI_TITLE_CHARS);
 
     if (!rawContent) {
       return c.json({ error: "Konten tulisan tidak boleh kosong." }, 400);
@@ -339,6 +347,7 @@ Tugas Anda merapikan format keterbacaan (readability) naskah asli tanpa mengubah
             .replace(/^```(?:html)?\s*/i, "")
             .replace(/\s*```$/i, "")
             .trim();
+          cleaned = cleanArticleContent(cleaned);
           if (cleaned.length > 50 && cleaned.includes("<p>")) {
             return c.json({
               success: true,
@@ -369,10 +378,10 @@ Tugas Anda merapikan format keterbacaan (readability) naskah asli tanpa mengubah
 // 2. ENDPOINT: GENERATE FIELD SPESIFIK (Meta Title, Meta Description, atau Excerpt secara terpisah)
 aiRouter.post("/meta-field", async c => {
   try {
-    const body = await c.req.json();
-    const field = String(body.field || "description").toLowerCase(); // 'title' | 'description' | 'excerpt'
-    const title = (body.title || "").trim();
-    const content = (body.content || "").trim();
+    const body = await c.req.json().catch(() => ({}));
+    const field = String(body?.field || "description").toLowerCase(); // 'title' | 'description' | 'excerpt'
+    const title = String(body?.title || "").trim().slice(0, MAX_AI_TITLE_CHARS);
+    const content = String(body?.content || "").trim().slice(0, MAX_AI_CONTENT_CHARS);
 
     if (!title && !content) {
       return c.json({ error: "Judul atau isi naskah diperlukan." }, 400);
@@ -532,9 +541,9 @@ aiRouter.post("/meta-field", async c => {
 // 3. ENDPOINT: AI GENERATE SEMUA METADATA (Global)
 aiRouter.post("/seo-metadata", async c => {
   try {
-    const body = await c.req.json();
-    const title = (body.title || "").trim();
-    const content = (body.content || "").trim();
+    const body = await c.req.json().catch(() => ({}));
+    const title = String(body?.title || "").trim().slice(0, MAX_AI_TITLE_CHARS);
+    const content = String(body?.content || "").trim().slice(0, MAX_AI_CONTENT_CHARS);
 
     if (!title && !content) {
       return c.json(
@@ -618,9 +627,9 @@ Format Output WAJIB JSON murni tanpa markdown code block:
 // 4. ENDPOINT KOMBINASI: FULL OPTIMIZE (Tidy Content [1 Heading / 300 kata] + Metadata SEO)
 aiRouter.post("/optimize", async c => {
   try {
-    const body = await c.req.json();
-    const title = (body.title || "").trim();
-    const content = (body.content || "").trim();
+    const body = await c.req.json().catch(() => ({}));
+    const title = String(body?.title || "").trim().slice(0, MAX_AI_TITLE_CHARS);
+    const content = String(body?.content || "").trim().slice(0, MAX_AI_CONTENT_CHARS);
 
     if (!content) {
       return c.json({ error: "Konten tidak boleh kosong." }, 400);
@@ -664,6 +673,7 @@ Kembalikan HANYA kode HTML murni tanpa markdown.`;
             .replace(/^```(?:html)?\s*/i, "")
             .replace(/\s*```$/i, "")
             .trim();
+          cleaned = cleanArticleContent(cleaned);
           if (cleaned.length > 50 && cleaned.includes("<p>")) {
             tidiedContent = cleaned;
           }
@@ -874,21 +884,21 @@ async function handleAiSseStream(
 
 aiRouter.post("/stream", async c => {
   const body = await c.req.json().catch(() => ({}));
+  // Security: Client-supplied systemPrompt override is disallowed (OWASP LLM01)
   return handleAiSseStream(c, {
-    task: String(body.task || "chat"),
-    prompt: String(body.prompt || ""),
-    title: String(body.title || ""),
-    content: String(body.content || ""),
-    systemPrompt: body.systemPrompt ? String(body.systemPrompt) : undefined,
+    task: String(body?.task || "chat").slice(0, 40),
+    prompt: String(body?.prompt || "").slice(0, MAX_AI_CONTENT_CHARS),
+    title: String(body?.title || "").slice(0, MAX_AI_TITLE_CHARS),
+    content: String(body?.content || "").slice(0, MAX_AI_CONTENT_CHARS),
   });
 });
 
 aiRouter.get("/stream", async c => {
   return handleAiSseStream(c, {
-    task: String(c.req.query("task") || "chat"),
-    prompt: String(c.req.query("prompt") || ""),
-    title: String(c.req.query("title") || ""),
-    content: String(c.req.query("content") || ""),
+    task: String(c.req.query("task") || "chat").slice(0, 40),
+    prompt: String(c.req.query("prompt") || "").slice(0, MAX_AI_CONTENT_CHARS),
+    title: String(c.req.query("title") || "").slice(0, MAX_AI_TITLE_CHARS),
+    content: String(c.req.query("content") || "").slice(0, MAX_AI_CONTENT_CHARS),
   });
 });
 

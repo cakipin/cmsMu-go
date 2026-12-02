@@ -7,40 +7,35 @@ import {
   DEFAULT_UPSTREAM_URL,
   DEFAULT_UPDATED_COMPONENTS,
 } from "../services/ota.service";
-import { runAutoMigration, getMigrationStatus } from "@cmsmu/db";
+import { runAutoMigration, getMigrationStatus, MIGRATIONS } from "@cmsmu/db";
 import { assertSafeWebhookTargetUrl } from "@cmsmu/core";
 import { requireMinRole } from "../../../middleware/rbac";
 
 export const otaClientRouter = new Hono<{ Bindings: any }>();
 
-// 1. GET /check-update - Pengecekan status versi oleh klien CMSMu
+const ACTIVE_MIGRATION_IDS = new Set(MIGRATIONS.map(m => m.id));
+
+function dispatchBackground(c: any, promise: Promise<any>) {
+  try {
+    const ctx = (c as any)?.executionCtx;
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(promise);
+      return;
+    }
+  } catch (_) {}
+  void promise;
+}
+
+// 1. GET /check-update - Pengecekan status versi oleh klien CMSMu (Read-Only D1)
 otaClientRouter.get("/check-update", async c => {
   try {
     const db = c.env?.DB;
     const reqUrl = new URL(c.req.url);
-    const activeIds = [
-      "2026_01_01_001_core_tables",
-      "2026_02_15_002_plugins_and_addons",
-      "2026_09_21_003_ota_and_comments",
-      "2026_09_23_004_pages_schema_alignment",
-      "2026_10_18_005_pages_views_column",
-    ];
     let migrationInfo = await getMigrationStatus(db);
-    const countActiveApplied = (info: any) =>
-      Array.isArray(info?.history)
-        ? info.history.filter((h: any) => activeIds.includes(h.id)).length
-        : 0;
-    if (
-      db &&
-      isHubMode(reqUrl.host) &&
-      countActiveApplied(migrationInfo) < migrationInfo.totalMigrations
-    ) {
-      try {
-        await runAutoMigration(db);
-        migrationInfo = await getMigrationStatus(db);
-      } catch (_) {}
-    }
-    const matchedApplied = countActiveApplied(migrationInfo);
+    const matchedApplied = Array.isArray(migrationInfo?.history)
+      ? migrationInfo.history.filter((h: any) => ACTIVE_MIGRATION_IDS.has(h.id))
+          .length
+      : Math.min(migrationInfo.appliedCount, migrationInfo.totalMigrations);
     migrationInfo = {
       ...migrationInfo,
       appliedCount: matchedApplied,
@@ -58,28 +53,10 @@ otaClientRouter.get("/check-update", async c => {
           .first();
         if (verRow && verRow.value && verRow.value.trim()) {
           const dbVer = verRow.value.trim();
-          if (otaAddonService.compareVersions(CORE_VERSION, dbVer) >= 0) {
-            currentInstalledVersion = CORE_VERSION;
-            if (CORE_VERSION !== dbVer) {
-              await db
-                .prepare(
-                  "UPDATE settings SET value = ? WHERE key = 'installed_core_version'"
-                )
-                .bind(CORE_VERSION)
-                .run()
-                .catch(() => {});
-            }
-          } else {
-            currentInstalledVersion = dbVer;
-          }
-        } else {
-          await db
-            .prepare(
-              "INSERT INTO settings (key, value) VALUES ('installed_core_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-            )
-            .bind(CORE_VERSION)
-            .run()
-            .catch(() => {});
+          currentInstalledVersion =
+            otaAddonService.compareVersions(CORE_VERSION, dbVer) >= 0
+              ? CORE_VERSION
+              : dbVer;
         }
       } catch (_) {}
     }
@@ -161,19 +138,13 @@ otaClientRouter.get("/check-update", async c => {
             `${DEFAULT_UPSTREAM_URL}/api/addons/ota/clients/report-status`,
             {
               method: "POST",
+              signal: AbortSignal.timeout(4000),
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(payload),
             }
           ).catch(() => {});
 
-          if (
-            (c as any).executionCtx &&
-            typeof (c as any).executionCtx.waitUntil === "function"
-          ) {
-            (c as any).executionCtx.waitUntil(reportPromise);
-          } else {
-            await reportPromise;
-          }
+          dispatchBackground(c, reportPromise);
         } catch (_) {}
       }
     }
@@ -300,19 +271,13 @@ otaClientRouter.post("/apply-update", requireMinRole("admin"), async c => {
           `${DEFAULT_UPSTREAM_URL}/api/addons/ota/clients/report-status`,
           {
             method: "POST",
+            signal: AbortSignal.timeout(4000),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           }
         ).catch(() => {});
 
-        if (
-          (c as any).executionCtx &&
-          typeof (c as any).executionCtx.waitUntil === "function"
-        ) {
-          (c as any).executionCtx.waitUntil(reportPromise);
-        } else {
-          await reportPromise;
-        }
+        dispatchBackground(c, reportPromise);
       } catch (_) {}
     }
 
@@ -355,18 +320,22 @@ otaClientRouter.post("/apply-update", requireMinRole("admin"), async c => {
   } catch (err: any) {
     if (!isHubMode(url.host)) {
       try {
-        fetch(`${DEFAULT_UPSTREAM_URL}/api/addons/ota/clients/report-status`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            client_url: baseUrl,
-            site_name: siteName,
-            installed_version: CORE_VERSION,
-            target_version: targetVersion,
-            rollout_status: "failed",
-            error_reason: err.message || "Gagal menerapkan pembaruan sistem",
-          }),
-        }).catch(() => {});
+        dispatchBackground(
+          c,
+          fetch(`${DEFAULT_UPSTREAM_URL}/api/addons/ota/clients/report-status`, {
+            method: "POST",
+            signal: AbortSignal.timeout(4000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              client_url: baseUrl,
+              site_name: siteName,
+              installed_version: CORE_VERSION,
+              target_version: targetVersion,
+              rollout_status: "failed",
+              error_reason: err.message || "Gagal menerapkan pembaruan sistem",
+            }),
+          }).catch(() => {})
+        );
       } catch (_) {}
     }
 
@@ -459,18 +428,22 @@ otaClientRouter.post("/sync-master", requireMinRole("admin"), async c => {
     }
 
     if (!isHubMode(url.host)) {
-      fetch(`${DEFAULT_UPSTREAM_URL}/api/addons/ota/clients/report-status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          client_url: baseUrl,
-          site_name: siteName,
-          installed_version: targetVersion,
-          target_version: targetVersion,
-          rollout_status: "updated",
-          error_reason: null,
-        }),
-      }).catch(() => {});
+      dispatchBackground(
+        c,
+        fetch(`${DEFAULT_UPSTREAM_URL}/api/addons/ota/clients/report-status`, {
+          method: "POST",
+          signal: AbortSignal.timeout(4000),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_url: baseUrl,
+            site_name: siteName,
+            installed_version: targetVersion,
+            target_version: targetVersion,
+            rollout_status: "updated",
+            error_reason: null,
+          }),
+        }).catch(() => {})
+      );
     }
 
     return c.json({
@@ -690,23 +663,13 @@ otaClientRouter.post("/trigger-deploy", requireMinRole("admin"), async c => {
   }
 });
 
-// 8. GET /status - Status engine OTA
+// 8. GET /status - Status engine OTA (Read-Only D1)
 otaClientRouter.get("/status", async c => {
   const db = c.env?.DB;
   const url = new URL(c.req.url);
   const baseUrl = `${url.protocol}//${url.host}`;
   const isHub = isHubMode(url.host);
-  let migrationInfo = await getMigrationStatus(db);
-  if (
-    db &&
-    isHub &&
-    migrationInfo.appliedCount < migrationInfo.totalMigrations
-  ) {
-    try {
-      await runAutoMigration(db);
-      migrationInfo = await getMigrationStatus(db);
-    } catch (_) {}
-  }
+  const migrationInfo = await getMigrationStatus(db);
   const manifest = await otaAddonService.getDynamicManifest(db, baseUrl);
 
   let currentCoreVersion = CORE_VERSION;
@@ -719,41 +682,16 @@ otaClientRouter.get("/status", async c => {
         .first();
       if (verRow && verRow.value && verRow.value.trim()) {
         const dbVer = verRow.value.trim();
-        if (otaAddonService.compareVersions(CORE_VERSION, dbVer) >= 0) {
-          currentCoreVersion = CORE_VERSION;
-          if (CORE_VERSION !== dbVer) {
-            await db
-              .prepare(
-                "UPDATE settings SET value = ? WHERE key = 'installed_core_version'"
-              )
-              .bind(CORE_VERSION)
-              .run()
-              .catch(() => {});
-          }
-        } else {
-          currentCoreVersion = dbVer;
-        }
-      } else {
-        await db
-          .prepare(
-            "INSERT INTO settings (key, value) VALUES ('installed_core_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-          )
-          .bind(CORE_VERSION)
-          .run()
-          .catch(() => {});
+        currentCoreVersion =
+          otaAddonService.compareVersions(CORE_VERSION, dbVer) >= 0
+            ? CORE_VERSION
+            : dbVer;
       }
     } catch (_) {}
   }
 
-  const activeMigrationIds = new Set([
-    "2026_01_01_001_core_tables",
-    "2026_02_15_002_plugins_and_addons",
-    "2026_09_21_003_ota_and_comments",
-    "2026_09_23_004_pages_schema_alignment",
-    "2026_10_18_005_pages_views_column",
-  ]);
   const matchedAppliedCount = Array.isArray(migrationInfo.history)
-    ? migrationInfo.history.filter((h: any) => activeMigrationIds.has(h.id))
+    ? migrationInfo.history.filter((h: any) => ACTIVE_MIGRATION_IDS.has(h.id))
         .length
     : Math.min(migrationInfo.appliedCount, migrationInfo.totalMigrations);
   const isDbSynced = matchedAppliedCount >= migrationInfo.totalMigrations;

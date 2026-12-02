@@ -5,6 +5,7 @@ import { ssoCallbackPage } from "./ui/pages/sso-callback.page";
 import { getDb } from "@cmsmu/db";
 import { users } from "@cmsmu/db";
 import { desc } from "drizzle-orm";
+import { requireMinRole } from "../../middleware/rbac";
 
 // Definisikan tipe Bindings agar TypeScript tidak error saat akses c.env.DB
 interface Bindings {
@@ -58,9 +59,9 @@ admin.get("/:type/:id/edit", async c => {
   );
 });
 
-// 3. API INTERNAL (Data Users)
+// 3. API INTERNAL (Data Users - RBAC Admin Only + Bounded Limit)
 // Endpoint ini bisa dipanggil oleh fetch di ui/views.ts untuk loadUsers()
-admin.get("/data/users", async c => {
+admin.get("/data/users", requireMinRole("admin"), async c => {
   try {
     const db = getDb(c.env.DB);
     const results = await db
@@ -74,6 +75,7 @@ admin.get("/data/users", async c => {
       })
       .from(users)
       .orderBy(desc(users.id))
+      .limit(200)
       .all();
 
     return c.json({ success: true, data: results });

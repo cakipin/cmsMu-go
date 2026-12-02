@@ -67,14 +67,17 @@ seoRouter.get("/robots.txt", async c => {
   const txt = !isStaging
     ? `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\nDisallow: /theme-editor\n\nSitemap: ${base}/sitemap.xml\n`
     : `User-agent: *\nDisallow: /\n\n# Staging/Dev site — not for indexing\n`;
-  return c.text(txt, 200, { "Content-Type": "text/plain; charset=utf-8" });
+  return c.text(txt, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "public, max-age=3600, s-maxage=3600",
+  });
 });
 
 // ============================================================
 // SEO: sitemap index (Tiered sitemap dengan cached post count)
 // ============================================================
 const sitemapIndexHandler = async (c: any) => {
-  const base = getBase(c.req);
+  const base = escapeXml(getBase(c.req));
   try {
     const total = await getCachedPublishedPostCount(c.env);
     const pageCount = Math.max(1, Math.ceil(total / POSTS_PER_SITEMAP));
@@ -114,11 +117,11 @@ seoRouter.get("/sitemap-main.xml", async c => {
     const pageUrls = (pages || [])
       .map(
         (p: any) =>
-          `  <url>\n    <loc>${base}/${p.slug}</loc>\n    <lastmod>${fmt(p.updated_at || p.created_at)}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`
+          `  <url>\n    <loc>${escapeXml(`${base}/${p.slug}`)}</loc>\n    <lastmod>${fmt(p.updated_at || p.created_at)}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.5</priority>\n  </url>`
       )
       .join("\n");
 
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${base}/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>\n${pageUrls}\n</urlset>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${escapeXml(`${base}/`)}</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>\n${pageUrls}\n</urlset>`;
     return c.body(xml, 200, XML_HEADERS);
   } catch (e: any) {
     return c.text("Sitemap error: " + e.message, 500);
@@ -152,7 +155,7 @@ seoRouter.get("/:sitemapFile{sitemap-posts-\\d+\\.xml}", async c => {
     const postUrls = (posts || [])
       .map(
         (p: any) =>
-          `  <url>\n    <loc>${base}/${p.slug}</loc>\n    <lastmod>${fmt(p.updated_at || p.created_at)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
+          `  <url>\n    <loc>${escapeXml(`${base}/${p.slug}`)}</loc>\n    <lastmod>${fmt(p.updated_at || p.created_at)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
       )
       .join("\n");
 

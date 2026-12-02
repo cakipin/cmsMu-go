@@ -45,11 +45,14 @@ export const loginPage = `
             } catch (e) {
                 console.warn('[Login Branding Warning]:', e);
             }
-            // Cek sesi HttpOnly aktif secara non-blocking
+            // Cek sesi HttpOnly aktif secara non-blocking via Zero-401 session probe
             try {
-                const meRes = await window.cmsApi.get('/api/users/me', { skipAuthRedirect: true });
-                if (meRes.ok) {
-                    this.hasExistingSession = true;
+                const probeRes = await window.cmsApi.get('/api/users/sso/session', { skipAuthRedirect: true });
+                if (probeRes.ok) {
+                    const probeData = await probeRes.json().catch(() => null);
+                    if (probeData && probeData.authenticated === true) {
+                        this.hasExistingSession = true;
+                    }
                 }
             } catch (_) {}
         },
@@ -247,7 +250,10 @@ export const loginPage = `
                     @click="loginSso()"
                     :disabled="isLoading"
                     class="w-full py-3 px-4 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold border border-slate-200 transition-all cursor-pointer flex items-center justify-center gap-2.5 text-sm shadow-sm">
-                <img src="https://dias.muhammadiyah.or.id/logo.png" alt="Muhammadiyah ID" class="h-5 w-auto" onerror="this.style.display='none'">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
                 <span>Masuk dengan Muhammadiyah ID</span>
             </button>
         </div>

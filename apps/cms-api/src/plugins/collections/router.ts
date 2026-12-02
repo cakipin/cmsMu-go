@@ -4,6 +4,7 @@ import type { Bindings } from "../../types";
 import {
   buildCollectionSchemas,
   getCollection,
+  HookFilterError,
   kernelHooks,
   listCollections,
   type CollectionDefinition,
@@ -92,7 +93,7 @@ function getUserFromContext(c: Context): { id: number; role: string } | null {
   if (!user || !user.id) return null;
   return {
     id: Number(user.id),
-    role: String(user.role || "editor").toLowerCase(),
+    role: String(user.role || "subscriber").toLowerCase(),
   };
 }
 
@@ -269,7 +270,16 @@ collectionsRouter.get("/:name", async c => {
   const cacheKey = `${collection.name}:list:${JSON.stringify(parsedQuery.data)}`;
   const repo = createCollectionRepository(c.env.DB, collection);
   const beforeStats = cache.getStats();
-  const result = await cache.get(cacheKey, () => repo.list(parsedQuery.data));
+  let result;
+  try {
+    result = await cache.get(cacheKey, () => repo.list(parsedQuery.data));
+  } catch (err: any) {
+    const msg = String(err?.message || "Query tidak valid");
+    if (msg.includes("ERR_REPO_")) {
+      return jsonError(c, 400, "ERR_INVALID_QUERY", msg);
+    }
+    throw err;
+  }
   const afterStats = cache.getStats();
   const cacheTier =
     afterStats.l1Hits > beforeStats.l1Hits
@@ -338,11 +348,19 @@ collectionsRouter.post("/:name", async c => {
     return jsonError(c, status, firstCode, parsed.error.message, parsed.error.issues);
   }
 
-  const filteredData = await kernelHooks.applyFilters(
-    `collection:${collection.name}:before_insert`,
-    parsed.data,
-    { user, collection: collection.name }
-  );
+  let filteredData: Record<string, unknown>;
+  try {
+    filteredData = await kernelHooks.applyFilters(
+      `collection:${collection.name}:before_insert`,
+      parsed.data,
+      { user, collection: collection.name }
+    );
+  } catch (err: any) {
+    if (err instanceof HookFilterError || err?.name === "HookFilterError") {
+      return jsonError(c, 400, "ERR_HOOK_FILTER_REJECTED", err.message);
+    }
+    throw err;
+  }
 
   const repo = createCollectionRepository(c.env.DB, collection);
   const created = await repo.create(filteredData, user.id);
@@ -399,11 +417,19 @@ collectionsRouter.patch("/:name/:id", async c => {
     return jsonError(c, status, firstCode, parsed.error.message, parsed.error.issues);
   }
 
-  const filteredData = await kernelHooks.applyFilters(
-    `collection:${collection.name}:before_update`,
-    parsed.data,
-    { id, user, collection: collection.name }
-  );
+  let filteredData: Record<string, unknown>;
+  try {
+    filteredData = await kernelHooks.applyFilters(
+      `collection:${collection.name}:before_update`,
+      parsed.data,
+      { id, user, collection: collection.name }
+    );
+  } catch (err: any) {
+    if (err instanceof HookFilterError || err?.name === "HookFilterError") {
+      return jsonError(c, 400, "ERR_HOOK_FILTER_REJECTED", err.message);
+    }
+    throw err;
+  }
 
   const repo = createCollectionRepository(c.env.DB, collection);
   const updated = await repo.update(id, filteredData);

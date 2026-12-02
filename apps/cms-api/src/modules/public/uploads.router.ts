@@ -44,6 +44,30 @@ function getContentType(path: string): string {
   }
 }
 
+const SAFE_INLINE_UPLOAD_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+
+function applySafeUploadHeaders(headers: Headers, contentType: string) {
+  headers.set("X-Content-Type-Options", "nosniff");
+  const normalized = (contentType || "").split(";")[0].trim().toLowerCase();
+  if (!SAFE_INLINE_UPLOAD_TYPES.has(normalized)) {
+    headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    if (
+      normalized.includes("html") ||
+      normalized.includes("javascript") ||
+      normalized.includes("xml") ||
+      normalized.includes("svg")
+    ) {
+      headers.set("Content-Disposition", "attachment");
+    }
+  }
+}
+
 // Regex pendeteksi ukuran thumbnail WordPress (contoh: -300x169.jpg, -1024x576.jpeg)
 const THUMB_REGEX = /-([0-9]+)x([0-9]+)(\.[a-zA-Z0-9]+)$/i;
 
@@ -68,7 +92,20 @@ uploadsRouter.get("*", async c => {
       return c.text("Not Found", 404);
     }
 
-    const decodedSubpath = decodeURIComponent(subpath);
+    let decodedSubpath = "";
+    try {
+      decodedSubpath = decodeURIComponent(subpath);
+    } catch {
+      return c.text("Bad Request: Malformed URI", 400);
+    }
+    if (
+      decodedSubpath.includes("..") ||
+      decodedSubpath.includes("\\") ||
+      decodedSubpath.includes("\0") ||
+      decodedSubpath.startsWith("/")
+    ) {
+      return c.text("Bad Request: Invalid path", 400);
+    }
     const bucket = getBucket(c.env);
 
     const rawHost = c.req.header("host") || "";
@@ -129,6 +166,7 @@ uploadsRouter.get("*", async c => {
               ) {
                 headers.set("Content-Type", getContentType(cand));
               }
+              applySafeUploadHeaders(headers, headers.get("Content-Type") || "");
               return new Response(obj.body as any, { headers });
             }
           }
@@ -141,6 +179,7 @@ uploadsRouter.get("*", async c => {
           const originOrigUrl = `${wpOrigin}/wp-content/uploads/${encodeURI(cand)}`;
           try {
             const originRes = await fetch(originOrigUrl, {
+              signal: AbortSignal.timeout(8000),
               headers: {
                 "User-Agent":
                   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -158,6 +197,7 @@ uploadsRouter.get("*", async c => {
                 "public, max-age=31536000, immutable"
               );
               resHeaders.set("Access-Control-Allow-Origin", "*");
+              applySafeUploadHeaders(resHeaders, contentType);
               resHeaders.set(
                 "X-Storage-Source",
                 "ORIGIN-FETCH-SAVED-ORIGINAL-TO-R2"
@@ -165,16 +205,14 @@ uploadsRouter.get("*", async c => {
 
               const bodyBuffer = await originRes.arrayBuffer();
               if (bucket) {
-                const savePromise = Promise.all([
-                  bucket.put(`uploads/${cand}`, bodyBuffer, {
+                // Simpan hanya 1 canonical key `uploads/${cand}` (hemat 50% R2 storage & Class A writes)
+                const savePromise = bucket
+                  .put(`uploads/${cand}`, bodyBuffer, {
                     httpMetadata: { contentType },
-                  }),
-                  bucket.put(`wp-content/uploads/${cand}`, bodyBuffer, {
-                    httpMetadata: { contentType },
-                  }),
-                ]).catch((e: any) =>
-                  console.warn("[R2 Put Original Error]:", e.message)
-                );
+                  })
+                  .catch((e: any) =>
+                    console.warn("[R2 Put Original Error]:", e.message)
+                  );
 
                 let executionCtx: any = null;
                 try {
@@ -206,6 +244,7 @@ uploadsRouter.get("*", async c => {
         const originThumbUrl = `${wpOrigin}/wp-content/uploads/${encodeURI(decodedSubpath)}`;
         try {
           const thumbRes = await fetch(originThumbUrl, {
+            signal: AbortSignal.timeout(8000),
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -224,6 +263,7 @@ uploadsRouter.get("*", async c => {
               "public, max-age=31536000, immutable"
             );
             resHeaders.set("Access-Control-Allow-Origin", "*");
+            applySafeUploadHeaders(resHeaders, contentType);
             resHeaders.set("X-Storage-Source", "ORIGIN-THUMBNAIL-DIRECT-NO-R2");
 
             // Stream langsung ke user tanpa buffer memori Worker
@@ -267,6 +307,7 @@ uploadsRouter.get("*", async c => {
           ) {
             headers.set("Content-Type", getContentType(decodedSubpath));
           }
+          applySafeUploadHeaders(headers, headers.get("Content-Type") || "");
           return new Response(obj.body as any, { headers });
         }
       }
@@ -287,6 +328,7 @@ uploadsRouter.get("*", async c => {
         const targetOriginUrl = `${wpOrigin}/wp-content/uploads/${encodeURI(cand)}`;
         try {
           const originRes = await fetch(targetOriginUrl, {
+            signal: AbortSignal.timeout(8000),
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -304,20 +346,19 @@ uploadsRouter.get("*", async c => {
               "public, max-age=31536000, immutable"
             );
             resHeaders.set("Access-Control-Allow-Origin", "*");
+            applySafeUploadHeaders(resHeaders, contentType);
             resHeaders.set("X-Storage-Source", "ORIGIN-FETCH-SAVED-TO-R2");
 
             const bodyBuffer = await originRes.arrayBuffer();
             if (bucket) {
-              const savePromise = Promise.all([
-                bucket.put(`uploads/${cand}`, bodyBuffer, {
+              // Simpan hanya 1 canonical key `uploads/${cand}` (hemat 50% R2 storage & Class A writes)
+              const savePromise = bucket
+                .put(`uploads/${cand}`, bodyBuffer, {
                   httpMetadata: { contentType },
-                }),
-                bucket.put(`wp-content/uploads/${cand}`, bodyBuffer, {
-                  httpMetadata: { contentType },
-                }),
-              ]).catch((e: any) =>
-                console.warn("[R2 Put Original Error]:", e.message)
-              );
+                })
+                .catch((e: any) =>
+                  console.warn("[R2 Put Original Error]:", e.message)
+                );
 
               let executionCtx: any = null;
               try {

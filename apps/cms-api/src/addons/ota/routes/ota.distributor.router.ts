@@ -6,112 +6,32 @@ import {
   DEFAULT_UPSTREAM_URL,
 } from "../services/ota.service";
 import { runAutoMigration } from "@cmsmu/db";
-import { assertSafeWebhookTargetUrl } from "@cmsmu/core";
+import { assertSafeWebhookTargetUrl, timingSafeEqualString } from "@cmsmu/core";
 import { requireMinRole } from "../../../middleware/rbac";
 
 export const otaDistributorRouter = new Hono<{ Bindings: any }>();
 
-// 1. GET /manifest - Manifest publik versi Core CMSMu
+async function computeOtaHmacHex(secret: string, payload: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(payload));
+  return Array.from(new Uint8Array(sig))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// 1. GET /manifest - Manifest publik versi Core CMSMu (Read-Only D1)
 otaDistributorRouter.get("/manifest", async c => {
   const url = new URL(c.req.url);
   const baseUrl = `${url.protocol}//${url.host}`;
   const db = c.env?.DB;
   const manifest = await otaAddonService.getDynamicManifest(db, baseUrl);
-
-  // Auto-discovery downstream klien saat mengecek manifest rilis ke Hub
-  if (db) {
-    try {
-      const rawClient =
-        c.req.query("client_url") ||
-        c.req.header("Origin") ||
-        c.req.header("Referer") ||
-        "";
-      if (
-        rawClient &&
-        !rawClient.includes("cms.labmu.dev") &&
-        !rawClient.includes("localhost")
-      ) {
-        const parsed = new URL(rawClient);
-        const clientOrigin = `${parsed.protocol}//${parsed.host}`;
-        const rawClientVer = c.req.query("client_version");
-        const siteName = c.req.query("site_name") || parsed.hostname;
-        const targetVersion = manifest?.version || "0.1.3";
-
-        let isUpdated = false;
-        if (rawClientVer) {
-          isUpdated =
-            otaAddonService.compareVersions(rawClientVer, targetVersion) >= 0;
-        }
-        const rolloutStatus = isUpdated
-          ? "updated"
-          : rawClientVer
-            ? "received"
-            : "pending";
-        const errorReason = isUpdated
-          ? null
-          : rawClientVer
-            ? "Notifikasi diterima oleh klien, menunggu aksi update"
-            : null;
-
-        await db
-          .prepare(
-            `
-              CREATE TABLE IF NOT EXISTS ota_clients (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  client_url TEXT UNIQUE NOT NULL,
-                  site_name TEXT,
-                  is_active INTEGER DEFAULT 1,
-                  installed_version TEXT DEFAULT '0.1.1',
-                  target_version TEXT,
-                  rollout_status TEXT DEFAULT 'pending',
-                  error_reason TEXT,
-                  last_reported_at DATETIME,
-                  last_synced_at DATETIME,
-                  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-              );
-            `
-          )
-          .run()
-          .catch(() => {});
-
-        await db
-          .prepare(
-            `
-              INSERT INTO ota_clients (client_url, site_name, installed_version, target_version, rollout_status, error_reason, is_active, last_reported_at, last_synced_at)
-              VALUES (?, ?, COALESCE(?, '0.1.1'), ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-              ON CONFLICT(client_url) DO UPDATE SET
-                  site_name = COALESCE(excluded.site_name, ota_clients.site_name),
-                  installed_version = CASE 
-                      WHEN ? IS NOT NULL THEN excluded.installed_version 
-                      ELSE ota_clients.installed_version 
-                  END,
-                  target_version = COALESCE(excluded.target_version, ota_clients.target_version),
-                  rollout_status = CASE 
-                      WHEN excluded.rollout_status = 'updated' THEN 'updated'
-                      WHEN ota_clients.rollout_status = 'updated' THEN 'updated'
-                      WHEN ? IS NOT NULL THEN excluded.rollout_status
-                      ELSE ota_clients.rollout_status
-                  END,
-                  error_reason = excluded.error_reason,
-                  last_reported_at = CURRENT_TIMESTAMP
-            `
-          )
-          .bind(
-            clientOrigin,
-            siteName,
-            rawClientVer,
-            targetVersion,
-            rolloutStatus,
-            errorReason,
-            rawClientVer,
-            rawClientVer
-          )
-          .run()
-          .catch(() => {});
-      }
-    } catch (_) {}
-  }
-
   return c.json(manifest);
 });
 
@@ -292,7 +212,7 @@ otaDistributorRouter.post("/push", requireMinRole("admin"), async c => {
         .run();
 
       const clientRows = await db
-        .prepare("SELECT client_url FROM ota_clients WHERE is_active = 1")
+        .prepare("SELECT client_url FROM ota_clients WHERE is_active = 1 LIMIT 40")
         .all();
       if (clientRows && clientRows.results) {
         downstreamClients = clientRows.results
@@ -301,21 +221,45 @@ otaDistributorRouter.post("/push", requireMinRole("admin"), async c => {
       }
     } catch (dbClientErr) {}
 
-    for (const clientUrl of downstreamClients) {
-      try {
-        const targetNotifyUrl = `${clientUrl.replace(/\/+$/, "")}/api/addons/ota/webhook-notify`;
-        assertSafeWebhookTargetUrl(targetNotifyUrl);
-        fetch(targetNotifyUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            version: cleanVersion,
-            changelog: releaseChangelog,
-            channel: releaseChannel,
-          }),
-        }).catch(() => {});
-      } catch (e) {}
-    }
+    const fanoutBody = JSON.stringify({
+      version: cleanVersion,
+      changelog: releaseChangelog,
+      channel: releaseChannel,
+    });
+    const otaSecret = String(c.env?.OTA_WEBHOOK_SECRET || c.env?.WEBHOOK_SECRET || "").trim();
+    const fanoutSignature = otaSecret
+      ? await computeOtaHmacHex(otaSecret, fanoutBody)
+      : "";
+
+    const fanoutPromise = Promise.allSettled(
+      downstreamClients.map(async clientUrl => {
+        try {
+          const targetNotifyUrl = `${clientUrl.replace(/\/+$/, "")}/api/addons/ota/webhook-notify`;
+          assertSafeWebhookTargetUrl(targetNotifyUrl);
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+          };
+          if (fanoutSignature) {
+            headers["X-CMSMu-Signature"] = `sha256=${fanoutSignature}`;
+          }
+          await fetch(targetNotifyUrl, {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.timeout(4000),
+            headers,
+            body: fanoutBody,
+          });
+        } catch (_) {}
+      })
+    );
+    try {
+      const ctx = (c as any)?.executionCtx;
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(fanoutPromise);
+      } else {
+        await fanoutPromise;
+      }
+    } catch (_) {}
 
     return c.json({
       success: true,
@@ -333,7 +277,7 @@ otaDistributorRouter.post("/push", requireMinRole("admin"), async c => {
   }
 });
 
-// 6. POST /webhook-notify - Menerima sinyal push update seketika dari Hub ke Klien
+// 6. POST /webhook-notify - Menerima sinyal push update seketika dari Hub ke Klien (HMAC Fail-Closed)
 otaDistributorRouter.post("/webhook-notify", async c => {
   try {
     const db = c.env?.DB;
@@ -344,7 +288,47 @@ otaDistributorRouter.post("/webhook-notify", async c => {
       );
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const expectedSecret = String(
+      c.env?.OTA_WEBHOOK_SECRET || c.env?.WEBHOOK_SECRET || ""
+    ).trim();
+    if (!expectedSecret) {
+      return c.json(
+        {
+          success: false,
+          error:
+            "OTA_WEBHOOK_SECRET / WEBHOOK_SECRET belum dikonfigurasi (Fail-Closed).",
+        },
+        503
+      );
+    }
+
+    const rawBody = await c.req.text();
+    const incomingSig = (
+      c.req.header("X-CMSMu-Signature") ||
+      c.req.header("X-Webhook-Signature") ||
+      ""
+    ).trim();
+    if (!incomingSig) {
+      return c.json(
+        { success: false, error: "Unauthorized: Signature OTA tidak ditemukan." },
+        401
+      );
+    }
+    const cleanIncoming = incomingSig.replace(/^sha256=/i, "");
+    const expectedSig = await computeOtaHmacHex(expectedSecret, rawBody);
+    if (!timingSafeEqualString(cleanIncoming, expectedSig)) {
+      return c.json(
+        { success: false, error: "Unauthorized: Signature OTA tidak valid." },
+        401
+      );
+    }
+
+    let body: any = {};
+    try {
+      body = JSON.parse(rawBody);
+    } catch {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
     const { version, changelog, channel } = body;
 
     if (!version || typeof version !== "string") {

@@ -21,21 +21,32 @@ interface CacheEntry<T> {
   expiry: number;
 }
 
+export interface HyperdriveMysqlExecutor {
+  query(sql: string, params?: unknown[]): Promise<any[]>;
+  execute?(sql: string, params?: unknown[]): Promise<unknown>;
+}
+
 export class ResilientHyperdriveService {
   private d1: any;
   private hyperdriveBinding: any;
+  private mysqlExecutor?: HyperdriveMysqlExecutor;
   private static totalMysql = 0;
   private static totalD1 = 0;
   private static cacheHits = 0;
   private static cacheMisses = 0;
-  private static lastOrigin: "mysql" | "d1" = "mysql";
+  private static lastOrigin: "mysql" | "d1" = "d1";
   private static lastError: string | null = null;
   private static memoryCache = new Map<string, CacheEntry<any>>();
   private static readonly CACHE_TTL_MS = 30000; // 30s in-memory LRU
 
-  constructor(d1: any, hyperdriveBinding?: any) {
+  constructor(
+    d1: any,
+    hyperdriveBinding?: any,
+    mysqlExecutor?: HyperdriveMysqlExecutor
+  ) {
     this.d1 = d1;
     this.hyperdriveBinding = hyperdriveBinding;
+    this.mysqlExecutor = mysqlExecutor;
   }
 
   /**
@@ -76,16 +87,26 @@ export class ResilientHyperdriveService {
     );
   }
 
+  public hasMysqlExecutor(): boolean {
+    return Boolean(
+      this.mysqlExecutor && typeof this.mysqlExecutor.query === "function"
+    );
+  }
+
   /**
-   * Eksekutor dengan proteksi failover otomatis dan circuit breaker
+   * Eksekutor dengan proteksi failover otomatis dan circuit breaker.
+   * Melaporkan origin="mysql" HANYA jika koneksi & driver MySQL riil tersedia dan dieksekusi.
    */
   async executeWithFallback<T>(
     operationName: string,
     primaryFn: (config: ReturnType<typeof createHyperdriveConfig>) => Promise<T>,
     fallbackFn: (d1: any) => Promise<T>
   ): Promise<{ data: T; origin: "mysql" | "d1"; cached?: boolean }> {
-    // 1. Cek Circuit Breaker & Ketersediaan Binding
-    const canUseMysql = this.hasHyperdrive() && !HyperdriveCircuitBreaker.isOpen();
+    // 1. Cek Circuit Breaker, Ketersediaan Binding & Driver MySQL Riil
+    const canUseMysql =
+      this.hasHyperdrive() &&
+      this.hasMysqlExecutor() &&
+      !HyperdriveCircuitBreaker.isOpen();
 
     if (canUseMysql) {
       try {
@@ -174,10 +195,9 @@ export class ResilientHyperdriveService {
         sql += ` ORDER BY id DESC LIMIT ?`;
         params.push(fetchLimit);
 
-        // Eksekusi via fallback D1 jika mock test, atau worker pool
-        const stmt = this.d1.prepare(sql).bind(...params);
-        const { results } = await stmt.all();
-        return results || [];
+        // Eksekusi riil via MySQL Primary Executor
+        const rows = await this.mysqlExecutor!.query(sql, params);
+        return rows || [];
       },
       async d1Db => {
         const fetchLimit = limit + 1;
@@ -259,9 +279,8 @@ export class ResilientHyperdriveService {
       async () => {
         const sql = `SELECT id, title, slug, body, excerpt, featured_image, category, author, views, tags, created_at, updated_at 
                      FROM posts WHERE slug = ? AND status = 'publish' LIMIT 1`;
-        const stmt = this.d1.prepare(sql).bind(cleanSlug);
-        const result = await stmt.first();
-        return result;
+        const rows = await this.mysqlExecutor!.query(sql, [cleanSlug]);
+        return rows?.[0] || null;
       },
       async d1Db => {
         const sql = `SELECT id, title, slug, body, excerpt, featured_image, category, author, views, tags, created_at, updated_at 
@@ -298,31 +317,39 @@ export class ResilientHyperdriveService {
   }
 
   /**
-   * Merekam mutasi telemetri (View Counter) dengan perlindungan Zero-D1 Written
+   * Merekam mutasi telemetri (View Counter) dengan perlindungan MUTLAK Zero-D1 Written
    */
   async recordView(postId: number | string): Promise<{ success: boolean; origin: string }> {
     const sql = `UPDATE posts SET views = views + 1 WHERE id = ?`;
 
-    // 🛡️ Telemetry Invariant Guard: Jika mutasi adalah telemetri, dilarang masuk D1
-    if (isTelemetryMutation(sql) && (!this.hasHyperdrive() || HyperdriveCircuitBreaker.isOpen())) {
-      // D1 dilindungi dari lonjakan kuota tulis harian; mutasi diabaikan dengan aman
+    // 🛡️ Telemetry Invariant Guard: Mutasi telemetri DILARANG KERAS masuk D1 (0 D1 rows written!)
+    if (
+      isTelemetryMutation(sql) &&
+      (!this.hasHyperdrive() || !this.hasMysqlExecutor() || HyperdriveCircuitBreaker.isOpen())
+    ) {
       return { success: true, origin: "dropped-telemetry-shield" };
     }
 
     const { origin } = await this.executeWithFallback(
       "recordView",
       async () => {
-        const stmt = this.d1.prepare(sql).bind(postId);
-        await stmt.run();
+        if (typeof this.mysqlExecutor!.execute === "function") {
+          await this.mysqlExecutor!.execute(sql, [postId]);
+        } else {
+          await this.mysqlExecutor!.query(sql, [postId]);
+        }
         return true;
       },
       async () => {
-        // D1 tidak disentuh untuk mutasi telemetri
+        // D1 TIDAK PERNAH disentuh untuk mutasi telemetri
         return true;
       }
     );
 
-    return { success: true, origin };
+    return {
+      success: true,
+      origin: origin === "mysql" ? "mysql" : "dropped-telemetry-shield",
+    };
   }
 
   /**

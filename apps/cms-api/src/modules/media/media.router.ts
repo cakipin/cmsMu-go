@@ -25,7 +25,9 @@ const getBucket = (c: any) => {
   return getStorageBucket(c);
 };
 
+let mediaMetaTableReady = false;
 async function ensureMediaMetaTable(dbBinding: D1Database) {
+  if (mediaMetaTableReady) return;
   try {
     await dbBinding
       .prepare(
@@ -43,8 +45,28 @@ async function ensureMediaMetaTable(dbBinding: D1Database) {
         );`
       )
       .run();
+    mediaMetaTableReady = true;
   } catch (_) {}
 }
+
+const ALLOWED_MEDIA_EXTS: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+};
+
+const SAFE_INLINE_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
 
 // 1. ENDPOINT SETUP (SYNC R2 TO D1 - SUPERADMIN ONLY, ZERO DESTRUCTIVE DDL)
 mediaRouter.get("/setup", requireRoles(["superadmin"]), async c => {
@@ -198,7 +220,10 @@ mediaRouter.get("/", requireMinRole("author"), async c => {
 mediaRouter.post("/meta", requireMinRole("author"), async c => {
   try {
     if (c.env.DB) await ensureMediaMetaTable(c.env.DB);
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ success: false, error: "Payload JSON tidak valid" }, 400);
+    }
     const db = getDb(c.env.DB);
 
     const payload = {
@@ -235,10 +260,18 @@ mediaRouter.post("/meta", requireMinRole("author"), async c => {
 mediaRouter.put("/meta/*", requireMinRole("author"), async c => {
   try {
     if (c.env.DB) await ensureMediaMetaTable(c.env.DB);
-    const rawKey = decodeURIComponent(c.req.path.replace(/^\/api\/media\/meta\//, "")).trim();
+    let rawKey = "";
+    try {
+      rawKey = decodeURIComponent(c.req.path.replace(/^\/api\/media\/meta\//, "")).trim();
+    } catch {
+      return c.json({ error: "Key media tidak valid (URI malformed)" }, 400);
+    }
     if (!rawKey) return c.json({ error: "Key media wajib disertakan" }, 400);
 
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "Payload JSON tidak valid" }, 400);
+    }
     const db = getDb(c.env.DB);
     await db
       .update(mediaMeta)
@@ -257,7 +290,7 @@ mediaRouter.put("/meta/*", requireMinRole("author"), async c => {
   }
 });
 
-// 3. UPLOAD (RBAC: Minimal Author)
+// 3. UPLOAD (RBAC: Minimal Author + Strict MIME/Extension Allowlist Anti-Stored-XSS)
 mediaRouter.post("/", requireMinRole("author"), async c => {
   try {
     if (c.env.DB) await ensureMediaMetaTable(c.env.DB);
@@ -282,7 +315,7 @@ mediaRouter.post("/", requireMinRole("author"), async c => {
     const month = String(date.getMonth() + 1).padStart(2, "0");
     const folder = `${sourcePrefix}/${year}/${month}`;
 
-    let fileBuffer: Uint8Array = new Uint8Array(await file.arrayBuffer());
+    const fileBuffer: Uint8Array = new Uint8Array(await file.arrayBuffer());
 
     // Batas ukuran file 10 MB (Anti Resource Exhaustion)
     const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -293,50 +326,50 @@ mediaRouter.post("/", requireMinRole("author"), async c => {
       );
     }
 
-    // Sanitasi SVG dari injeksi script XSS
-    if (
-      (file.type && file.type.includes("svg")) ||
-      file.name.toLowerCase().endsWith(".svg")
-    ) {
+    // 🛡️ Strict Extension & MIME Allowlist (Blokir .html/.htm/.xhtml/.js/.xml/.php Anti Same-Origin XSS)
+    const rawExt = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const allowedMimeByExt = ALLOWED_MEDIA_EXTS[rawExt];
+    const declaredMime = String(file.type || "").toLowerCase().split(";")[0].trim();
+    const mimeMatchesAllowed = Object.values(ALLOWED_MEDIA_EXTS).includes(declaredMime);
+
+    if (!allowedMimeByExt || (declaredMime && !mimeMatchesAllowed)) {
+      return c.json(
+        {
+          error:
+            "Tipe berkas tidak diizinkan. Hanya gambar (JPG, PNG, WEBP, GIF, AVIF, SVG aman) dan PDF yang diperbolehkan.",
+        },
+        400
+      );
+    }
+
+    // Sanitasi ketat SVG dari injeksi script/event/foreignObject XSS
+    if (rawExt === "svg" || declaredMime === "image/svg+xml") {
       const textContent = new TextDecoder().decode(fileBuffer);
       if (
         /<script[\s\S]*?>/i.test(textContent) ||
-        /on\w+\s*=/i.test(textContent) ||
-        /javascript:/i.test(textContent)
+        /<foreignObject[\s\S]*?>/i.test(textContent) ||
+        /<(?:iframe|object|embed|animate|set)[\s\S]*?>/i.test(textContent) ||
+        /\son[a-z]+\s*=/i.test(textContent) ||
+        /javascript\s*:/i.test(textContent) ||
+        /data\s*:\s*text\/html/i.test(textContent)
       ) {
         return c.json(
           {
             error:
-              "Berkas SVG ditolak: Memuat script berbahaya (XSS Protection)",
+              "Berkas SVG ditolak: Memuat elemen atau script berbahaya (XSS Protection)",
           },
           400
         );
       }
     }
 
-    let mimeType = file.type;
-    let baseName =
+    const mimeType = allowedMimeByExt;
+    const baseName =
       file.name
         .replace(/\.[^/.]+$/, "")
         .replace(/[^a-zA-Z0-9._-]/g, "")
         .slice(0, 40) || "image";
-    let key = `${folder}/${Date.now()}-${baseName}`;
-
-    if (file.type.startsWith("image/") && !file.type.includes("svg")) {
-      try {
-        const sharpModule = await new Function('return import("sharp")')();
-        const sharpFn = sharpModule.default || sharpModule;
-        fileBuffer = await sharpFn(fileBuffer).webp({ quality: 82 }).toBuffer();
-        mimeType = "image/webp";
-        key = `${key}.webp`;
-      } catch (sharpErr) {
-        const ext = file.name.split(".").pop() || "jpg";
-        key = `${key}.${ext}`;
-      }
-    } else {
-      const ext = file.name.split(".").pop() || "bin";
-      key = `${key}.${ext}`;
-    }
+    const key = `${folder}/${Date.now()}-${baseName}.${rawExt}`;
 
     await r2.put(key, fileBuffer, { httpMetadata: { contentType: mimeType } });
 
@@ -370,7 +403,10 @@ mediaRouter.put("/:id", requireMinRole("author"), async c => {
     const id = Number(c.req.param("id"));
     if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
 
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ error: "JSON payload tidak valid" }, 400);
+    }
     const db = getDb(c.env.DB);
     const existing = await db
       .select()
@@ -420,6 +456,15 @@ mediaRouter.put("/:id", requireMinRole("author"), async c => {
         !sanitizedName.includes(".") && oldExtMatch
           ? `${sanitizedName}${oldExtMatch[1]}`
           : sanitizedName;
+      const newExt = safeName.split(".").pop()?.toLowerCase() || "";
+      if (!ALLOWED_MEDIA_EXTS[newExt]) {
+        return c.json(
+          {
+            error: `Ekstensi file '.${newExt}' tidak diizinkan untuk rename media.`,
+          },
+          400
+        );
+      }
       const nextKey = `${dirPrefix}${safeName}`;
 
       if (nextKey !== existing.key) {
@@ -477,23 +522,56 @@ mediaRouter.put("/:id", requireMinRole("author"), async c => {
 
 // 5. SERVE FILE (Public)
 mediaRouter.get("/file/*", async c => {
-  const key = c.req.path.replace("/api/media/file/", "");
+  const rawKey = c.req.path.replace("/api/media/file/", "");
+  let decodedKey = "";
+  try {
+    decodedKey = decodeURIComponent(rawKey);
+  } catch {
+    return c.text("Bad Request: Malformed URI", 400);
+  }
+  if (
+    !decodedKey ||
+    decodedKey.includes("..") ||
+    decodedKey.includes("\\") ||
+    decodedKey.includes("\0") ||
+    decodedKey.startsWith("/")
+  ) {
+    return c.text("Bad Request: Invalid path", 400);
+  }
+
   const r2 = getBucket(c);
   if (!r2) return c.text("R2 Putus", 500);
 
-  const obj = await r2.get(decodeURIComponent(key));
+  const obj = await r2.get(decodedKey);
   if (!obj) return c.text("Not found", 404);
 
   const headers = new Headers();
   obj.writeHttpMetadata(headers as any);
   headers.set("etag", obj.httpEtag);
   headers.set("Cache-Control", "public, max-age=31536000");
+  headers.set("X-Content-Type-Options", "nosniff");
 
-  const currentType = headers.get("Content-Type");
+  let currentType = (headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (!currentType || currentType === "application/octet-stream") {
-    if (key.match(/\.(jpg|jpeg)$/i)) headers.set("Content-Type", "image/jpeg");
-    else if (key.match(/\.png$/i)) headers.set("Content-Type", "image/png");
-    else if (key.match(/\.webp$/i)) headers.set("Content-Type", "image/webp");
+    if (decodedKey.match(/\.(jpg|jpeg)$/i)) currentType = "image/jpeg";
+    else if (decodedKey.match(/\.png$/i)) currentType = "image/png";
+    else if (decodedKey.match(/\.webp$/i)) currentType = "image/webp";
+    else if (decodedKey.match(/\.gif$/i)) currentType = "image/gif";
+    else if (decodedKey.match(/\.avif$/i)) currentType = "image/avif";
+    else currentType = "application/octet-stream";
+    headers.set("Content-Type", currentType);
+  }
+
+  if (!SAFE_INLINE_IMAGE_TYPES.has(currentType)) {
+    headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    if (
+      currentType.includes("html") ||
+      currentType.includes("javascript") ||
+      currentType.includes("xml") ||
+      currentType.includes("svg")
+    ) {
+      headers.set("Content-Disposition", "attachment");
+    }
   }
 
   return new Response(obj.body as any, { headers });
@@ -513,10 +591,14 @@ mediaRouter.delete("/:id", requireMinRole("editor"), async c => {
     .where(eq(mediaMeta.id, id))
     .get();
 
-  if (file && r2) {
-    await r2.delete(file.key);
-    await db.delete(mediaMeta).where(eq(mediaMeta.id, id)).run();
+  if (!file) {
+    return c.json({ error: "Media tidak ditemukan" }, 404);
   }
+
+  if (r2) {
+    await r2.delete(file.key).catch(() => {});
+  }
+  await db.delete(mediaMeta).where(eq(mediaMeta.id, id)).run();
   return c.json({ success: true, message: "Media dihapus" });
 });
 

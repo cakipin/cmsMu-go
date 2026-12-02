@@ -15,7 +15,9 @@ import {
   verifyPassword,
   hashPasswordPbkdf2,
   getJwtSecret,
+  getJwtTtlSeconds,
 } from "../../users/auth.helper";
+import { isTokenRevoked, revokeUserTokens } from "@cmsmu/core";
 import {
   extractAuthToken,
   resolveVerifiedUser,
@@ -23,6 +25,26 @@ import {
 } from "../../../middleware/rbac";
 
 const profileRouter = new Hono<{ Bindings: Bindings }>();
+
+const ALLOWED_AVATAR_MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+function isSafeAvatarUrl(raw: string): boolean {
+  if (!raw) return true;
+  if (raw.startsWith("/uploads/") || raw.startsWith("/api/media/file/")) {
+    return !raw.includes("..") && !raw.includes("\\");
+  }
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 async function verifyProfileSession(c: any): Promise<{
   id: number;
@@ -34,6 +56,16 @@ async function verifyProfileSession(c: any): Promise<{
   try {
     const payload = await verifyUserToken(token, getJwtSecret(c.env));
     if (!payload || !payload.id) return null;
+    if (
+      await isTokenRevoked(
+        c.env,
+        payload.id,
+        typeof payload.iat === "number" ? payload.iat : undefined,
+        typeof payload.iatMs === "number" ? payload.iatMs : undefined
+      )
+    ) {
+      return null;
+    }
     return {
       id: Number(payload.id),
       username: String(payload.username || ""),
@@ -57,7 +89,9 @@ async function signProfileSessionToken(
   },
   env: any
 ): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const now = Math.floor(nowMs / 1000);
+  const ttlSeconds = getJwtTtlSeconds(env);
   const avatar = user.avatar || "";
   const displayName = user.name || user.username || "User";
   return await sign(
@@ -73,7 +107,8 @@ async function signProfileSessionToken(
       subPlan: user.subscriptionPlan || null,
       subExp: user.subscriptionExpiresAt || null,
       iat: now,
-      exp: now + 60 * 60 * 24 * 30,
+      iatMs: nowMs,
+      exp: now + ttlSeconds,
     },
     getJwtSecret(env),
     "HS256"
@@ -85,9 +120,13 @@ async function signProfileSessionToken(
 // ============================================================
 export async function handleUserProfile(c: any, rawUsername: string) {
   try {
-    let usernameParam = decodeURIComponent(rawUsername || "")
-      .replace(/^@/, "")
-      .trim();
+    let decodedUsername = "";
+    try {
+      decodedUsername = decodeURIComponent(rawUsername || "");
+    } catch {
+      return c.text("Bad Request: Malformed URI", 400);
+    }
+    const usernameParam = decodedUsername.replace(/^@/, "").trim();
     if (!usernameParam) return c.redirect("/");
 
     const db = c.env.DB;
@@ -249,12 +288,13 @@ profileRouter.post("/api/public/profile/upload-avatar", async c => {
       );
     }
 
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (file.type && !allowedTypes.includes(file.type.toLowerCase())) {
+    const normalizedMime = String(file.type || "").toLowerCase().trim();
+    const derivedExt = ALLOWED_AVATAR_MIME_TO_EXT[normalizedMime];
+    if (!derivedExt) {
       return c.json(
         {
           error:
-            "Format berkas tidak didukung! Gunakan format JPG, PNG, atau WebP.",
+            "Format berkas tidak didukung! Gunakan format JPG, PNG, WebP, atau GIF yang valid.",
         },
         400
       );
@@ -269,15 +309,13 @@ profileRouter.post("/api/public/profile/upload-avatar", async c => {
     }
 
     const date = new Date();
-    const folder = `avatars/${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, "0")}`;
-    const extMatch = file.name.match(/\.([a-zA-Z0-9]+)$/);
-    const ext = extMatch ? extMatch[1].toLowerCase() : "jpg";
-    const key = `${folder}/user-${decoded.id}-${Date.now()}.${ext}`;
+    const folder = `uploads/avatars/${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const key = `${folder}/user-${decoded.id}-${Date.now()}.${derivedExt}`;
 
     await r2.put(key, await file.arrayBuffer(), {
-      httpMetadata: { contentType: file.type || "image/jpeg" },
+      httpMetadata: { contentType: normalizedMime },
     });
-    const url = `/api/media/file/${key}`;
+    const url = `/${key}`;
 
     const db = c.env.DB;
     const orm = getDb(db);
@@ -287,7 +325,7 @@ profileRouter.post("/api/public/profile/upload-avatar", async c => {
         .values({
           key,
           url,
-          type: file.type || "image/jpeg",
+          type: normalizedMime,
           size: file.size,
           title: `Avatar User #${decoded.id}`,
           createdAt: new Date().toISOString(),
@@ -324,7 +362,7 @@ profileRouter.post("/api/public/profile/upload-avatar", async c => {
       const isHttps = c.req.url.startsWith("https://");
       c.header(
         "Set-Cookie",
-        `labmu_token=${encodeURIComponent(newToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isHttps ? "; Secure" : ""}`
+        `labmu_token=${encodeURIComponent(newToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${getJwtTtlSeconds(c.env)}${isHttps ? "; Secure" : ""}`
       );
     }
 
@@ -355,10 +393,48 @@ profileRouter.post("/api/public/profile/update", async c => {
     const orm = getDb(db);
 
     const updateData: any = {};
-    if (name !== undefined) updateData.name = String(name).trim();
-    if (email !== undefined)
-      updateData.email = String(email).trim().toLowerCase();
-    if (avatar !== undefined) updateData.avatar = String(avatar).trim();
+    if (name !== undefined) {
+      const cleanName = String(name).trim().slice(0, 120);
+      if (!cleanName) {
+        return c.json({ error: "Nama tidak boleh kosong" }, 400);
+      }
+      updateData.name = cleanName;
+    }
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return c.json({ error: "Format email tidak valid" }, 400);
+      }
+      if (cleanEmail) {
+        const emailConflict = await orm
+          .select({ id: usersTable.id })
+          .from(usersTable)
+          .where(
+            and(
+              sql`lower(${usersTable.email}) = lower(${cleanEmail})`,
+              sql`id != ${decoded.id}`
+            )
+          )
+          .get();
+        if (emailConflict) {
+          return c.json(
+            { error: "Alamat email sudah digunakan oleh akun lain." },
+            400
+          );
+        }
+      }
+      updateData.email = cleanEmail;
+    }
+    if (avatar !== undefined) {
+      const cleanAvatar = String(avatar).trim();
+      if (!isSafeAvatarUrl(cleanAvatar)) {
+        return c.json(
+          { error: "URL avatar tidak valid (hanya https://, /uploads/, atau /api/media/file/)" },
+          400
+        );
+      }
+      updateData.avatar = cleanAvatar;
+    }
 
     let usernameChanged = false;
     if (username !== undefined) {
@@ -443,7 +519,7 @@ profileRouter.post("/api/public/profile/update", async c => {
       const isHttps = c.req.url.startsWith("https://");
       c.header(
         "Set-Cookie",
-        `labmu_token=${encodeURIComponent(newToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isHttps ? "; Secure" : ""}`
+        `labmu_token=${encodeURIComponent(newToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${getJwtTtlSeconds(c.env)}${isHttps ? "; Secure" : ""}`
       );
     }
 
@@ -503,6 +579,8 @@ profileRouter.post("/api/public/profile/change-password", async c => {
       .set({ password: hashedNewPassword })
       .where(eq(usersTable.id, decoded.id))
       .run();
+
+    await revokeUserTokens(c.env, decoded.id);
 
     return c.json({ success: true, message: "Password berhasil diperbarui!" });
   } catch (e: any) {

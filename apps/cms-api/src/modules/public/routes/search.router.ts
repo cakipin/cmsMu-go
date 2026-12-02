@@ -8,6 +8,7 @@ import {
   getHtmlCacheEpoch,
   getCachedHtml,
   setCachedHtml,
+  getSafeExecutionCtx,
 } from "../helpers";
 
 const searchRouter = new Hono<{ Bindings: Bindings }>();
@@ -96,7 +97,7 @@ searchRouter.get("/search", async c => {
         : Renderer.renderHome(context);
 
       setSearchRam(cacheKey, html);
-      setCachedHtml(c.executionCtx, kv, cacheKey, html, 600);
+      setCachedHtml(getSafeExecutionCtx(c), kv, cacheKey, html, 600);
       c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
       c.header("X-Cmsmu-Cache", "MISS");
       return c.html(html);
@@ -187,7 +188,7 @@ searchRouter.get("/search", async c => {
     setSearchRam(cacheKey, html);
     // Hanya tulis ke KV apabila query valid <= 32 char (cegah bot spamming 1000+ random query membakar KV writes)
     if (cleanQuery.length <= 32) {
-      setCachedHtml(c.executionCtx, kv, cacheKey, html, 600);
+      setCachedHtml(getSafeExecutionCtx(c), kv, cacheKey, html, 600);
     }
     c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
     c.header("X-Cmsmu-Cache", "MISS");

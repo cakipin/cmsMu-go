@@ -9,6 +9,19 @@ interface PostDetailPageProps {
   params: Promise<{ locale: string; slug: string }>;
 }
 
+function sanitizePostHtml(raw: string): string {
+  if (!raw) return "";
+  let s = String(raw);
+  for (let pass = 0; pass < 2; pass++) {
+    s = s
+      .replace(/<(script|style|iframe|object|embed|applet|form|svg|math)[^>]*>[\s\S]*?<\/\1>/gi, "")
+      .replace(/<(script|style|iframe|object|embed|applet|form|base|meta|link|svg|math)\b[^>]*\/?>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/(href|src|action|formaction|xlink:href)\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"']*\2/gi, '$1="#"');
+  }
+  return s;
+}
+
 export default async function PostDetailPage({ params }: PostDetailPageProps) {
   const { locale, slug } = await params;
 
@@ -106,17 +119,23 @@ export default async function PostDetailPage({ params }: PostDetailPageProps) {
             >
               <span>Oleh <strong>{post.author || "Admin"}</strong></span>
               <span>•</span>
-              <time dateTime={post.createdAt}>
-                {new Date(post.createdAt).toLocaleDateString(locale === "ar" ? "ar-EG" : "id-ID", {
-                  year: "numeric",
-                  month: "long",
-                  day: "numeric",
-                })}
+              <time dateTime={post.createdAt || post.created_at || ""}>
+                {(() => {
+                  const raw = post.createdAt || post.created_at;
+                  const d = raw ? new Date(raw) : null;
+                  return d && !isNaN(d.getTime())
+                    ? d.toLocaleDateString(locale === "ar" ? "ar-EG" : "id-ID", {
+                        year: "numeric",
+                        month: "long",
+                        day: "numeric",
+                      })
+                    : "";
+                })()}
               </time>
             </div>
           </header>
 
-          {post.featuredImage && (
+          {(post.featuredImage || post.featured_image) && (
             <div
               style={{
                 marginBottom: "2.5rem",
@@ -126,7 +145,7 @@ export default async function PostDetailPage({ params }: PostDetailPageProps) {
               }}
             >
               <img
-                src={post.featuredImage}
+                src={post.featuredImage || post.featured_image}
                 alt={post.title}
                 style={{ width: "100%", height: "auto", display: "block" }}
               />
@@ -140,7 +159,7 @@ export default async function PostDetailPage({ params }: PostDetailPageProps) {
               lineHeight: 1.8,
               color: "var(--text-primary)",
             }}
-            dangerouslySetInnerHTML={{ __html: post.body || "" }}
+            dangerouslySetInnerHTML={{ __html: sanitizePostHtml(post.body || "") }}
           />
         </article>
       </main>

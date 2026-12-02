@@ -12,6 +12,7 @@ import {
   getHtmlCacheEpoch,
   getCachedHtml,
   setCachedHtml,
+  getSafeExecutionCtx,
 } from "../helpers";
 import { isPuckJson, renderPuckHtml } from "../../theme-builder/render";
 import { handleUserProfile } from "./profile.router";
@@ -47,7 +48,15 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
 
   const slug = (rawSlug || "").toLowerCase();
 
-  if (slug.includes(".") || slug === "favicon.ico") return c.notFound();
+  // Tolak hanya ekstensi berkas statis/sensitif, biarkan slug artikel yang mengandung titik (mis. rilis-v0.1.5)
+  if (
+    slug === "favicon.ico" ||
+    /\.(ico|png|jpe?g|webp|gif|avif|svg|css|js|mjs|map|xml|txt|php|env|zip|gz|woff2?|ttf|eot)$/i.test(
+      slug
+    )
+  ) {
+    return c.notFound();
+  }
 
   const page = Math.min(50, Math.max(1, parseInt(c.req.query("page") || "1", 10) || 1));
   const previewQuery = String(c.req.query("preview") || "").toLowerCase();
@@ -205,7 +214,7 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
         ? Renderer.renderCategory(context)
         : Renderer.renderHome(context);
 
-      setCachedHtml(c.executionCtx, kv, singleCacheKey, html, 1800);
+      setCachedHtml(getSafeExecutionCtx(c), kv, singleCacheKey, html, 1800);
       c.header("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
       c.header("X-Cmsmu-Cache", "MISS");
       return c.html(html);
@@ -280,13 +289,14 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
     }
 
     if (content) {
+      const execCtx = getSafeExecutionCtx(c);
       const isAnalyticsOn =
         !isPreviewRequest &&
         settings?.analytics_enabled !== "0" &&
         settings?.analytics_enabled !== "false";
       if (isAnalyticsOn) {
-        if (c.executionCtx && typeof (c.executionCtx as any).waitUntil === "function") {
-          (c.executionCtx as any).waitUntil(recordBufferedView(c.env, type as any, content.id));
+        if (execCtx && typeof execCtx.waitUntil === "function") {
+          execCtx.waitUntil(recordBufferedView(c.env, type as any, content.id));
         } else {
           recordBufferedView(c.env, type as any, content.id).catch(() => {});
         }
@@ -386,7 +396,21 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
           let latestPosts: any[] = [];
           try {
             latestPosts = await orm
-              .select()
+              .select({
+                id: postsTable.id,
+                title: postsTable.title,
+                slug: postsTable.slug,
+                excerpt: postsTable.excerpt,
+                category: postsTable.category,
+                tags: postsTable.tags,
+                featuredImage: postsTable.featuredImage,
+                author: postsTable.author,
+                authorId: postsTable.authorId,
+                type: postsTable.type,
+                videoUrl: postsTable.videoUrl,
+                views: postsTable.views,
+                createdAt: postsTable.createdAt,
+              })
               .from(postsTable)
               .where(eq(postsTable.status, "publish"))
               .orderBy(desc(postsTable.createdAt))
@@ -404,7 +428,7 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
             })
           );
           if (!isPreviewRequest) {
-            setCachedHtml(c.executionCtx, kv, singleCacheKey, html, 3600);
+            setCachedHtml(execCtx, kv, singleCacheKey, html, 3600);
             c.header("Cache-Control", "public, max-age=180, s-maxage=1800, stale-while-revalidate=3600");
             c.header("X-Cmsmu-Cache", "MISS");
           }
@@ -413,7 +437,7 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
         if (Renderer.renderPage) {
           const html = injectPreviewBannerIntoHtml(Renderer.renderPage(context));
           if (!isPreviewRequest) {
-            setCachedHtml(c.executionCtx, kv, singleCacheKey, html, 3600);
+            setCachedHtml(execCtx, kv, singleCacheKey, html, 3600);
             c.header("Cache-Control", "public, max-age=180, s-maxage=1800, stale-while-revalidate=3600");
             c.header("X-Cmsmu-Cache", "MISS");
           }
@@ -432,7 +456,7 @@ export async function renderSinglePage(c: any, rawSlug: string, lang?: "en" | "a
       }
       html = injectPreviewBannerIntoHtml(html);
       if (!isPreviewRequest) {
-        setCachedHtml(c.executionCtx, kv, singleCacheKey, html, 3600);
+        setCachedHtml(execCtx, kv, singleCacheKey, html, 3600);
         c.header("Cache-Control", "public, max-age=180, s-maxage=1800, stale-while-revalidate=3600");
         c.header("X-Cmsmu-Cache", "MISS");
       }

@@ -56,7 +56,8 @@ export async function isPluginActive(dbBinding: any, pluginId: string): Promise<
     const db = getDb(dbBinding);
     const rows = await db
       .select({ id: pluginsTable.id, active: pluginsTable.active })
-      .from(pluginsTable);
+      .from(pluginsTable)
+      .limit(100);
 
     const map: Record<string, boolean> = {};
     for (const r of rows || []) {

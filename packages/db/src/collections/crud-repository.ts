@@ -133,6 +133,7 @@ export function createCollectionRepository<
 
     let orderByClause = "id DESC";
     let isIdAscending = false;
+    let isIdSort = true;
     if (query.sort) {
       const desc = query.sort.startsWith("-");
       const sortCol = desc ? query.sort.slice(1) : query.sort;
@@ -146,6 +147,7 @@ export function createCollectionRepository<
         isIdAscending = !desc;
         orderByClause = `id ${desc ? "DESC" : "ASC"}`;
       } else {
+        isIdSort = false;
         orderByClause = `${sortCol} ${desc ? "DESC" : "ASC"}, id DESC`;
       }
     }
@@ -155,6 +157,11 @@ export function createCollectionRepository<
       Number.isInteger(query.cursor) &&
       query.cursor > 0
     ) {
+      if (!isIdSort) {
+        throw new Error(
+          `[ERR_REPO_UNSUPPORTED_CURSOR_SORT] Keyset cursor pagination on collection "${collection.name}" requires default or id sort.`
+        );
+      }
       whereClauses.push(isIdAscending ? "id > ?" : "id < ?");
       params.push(query.cursor);
     }
@@ -182,8 +189,16 @@ export function createCollectionRepository<
       const hasNextPage = rows.length > limit;
       const items = hasNextPage ? rows.slice(0, limit) : rows;
       const lastItem = items.length > 0 ? items[items.length - 1] : null;
+      const sortCol = query.sort
+        ? query.sort.startsWith("-")
+          ? query.sort.slice(1)
+          : query.sort
+        : "id";
       const nextCursor =
-        hasNextPage && lastItem && typeof lastItem.id === "number"
+        sortCol === "id" &&
+        hasNextPage &&
+        lastItem &&
+        typeof lastItem.id === "number"
           ? (lastItem.id as number)
           : null;
 

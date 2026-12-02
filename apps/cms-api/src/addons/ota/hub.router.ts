@@ -4,9 +4,82 @@
  */
 import { Hono } from "hono";
 import { otaAddonService, CORE_VERSION } from "./services/ota.service";
+import { assertSafeWebhookTargetUrl } from "@cmsmu/core";
 import { requireMinRole } from "../../middleware/rbac";
 
 export const otaHubRouter = new Hono<{ Bindings: any }>();
+
+const ALLOWED_ROLLOUT_STATUSES = new Set(["received", "updated", "failed", "pending"]);
+
+function validateOtaClientPayload(body: any):
+  | {
+      ok: true;
+      cleanUrl: string;
+      siteName: string;
+      installedVersion: string;
+      targetVersion: string;
+      statusVal: string;
+      finalError: string | null;
+    }
+  | { ok: false; error: string } {
+  const {
+    client_url,
+    site_name,
+    installed_version,
+    target_version,
+    rollout_status,
+    error_reason,
+  } = body || {};
+
+  if (!client_url || typeof client_url !== "string" || client_url.length > 255) {
+    return { ok: false, error: "client_url wajib diisi (maksimal 255 karakter)" };
+  }
+  const cleanUrl = client_url.trim().replace(/\/+$/, "");
+  try {
+    assertSafeWebhookTargetUrl(cleanUrl);
+  } catch (ssrfErr: any) {
+    return {
+      ok: false,
+      error: ssrfErr?.message || "client_url ditolak oleh SSRF Guard",
+    };
+  }
+
+  const rawStatus =
+    typeof rollout_status === "string" && ALLOWED_ROLLOUT_STATUSES.has(rollout_status)
+      ? rollout_status
+      : "received";
+  const instVer = String(installed_version || "0.1.1").trim().slice(0, 32);
+  const targVer = String(target_version || "0.1.2").trim().slice(0, 32);
+  let statusVal = rawStatus;
+  let finalError: string | null =
+    typeof error_reason === "string" && error_reason.trim()
+      ? error_reason.trim().slice(0, 500)
+      : null;
+
+  if (
+    installed_version &&
+    target_version &&
+    otaAddonService.compareVersions(instVer, targVer) >= 0
+  ) {
+    statusVal = "updated";
+    finalError = null;
+  }
+
+  const siteName =
+    typeof site_name === "string" && site_name.trim()
+      ? site_name.trim().slice(0, 120)
+      : cleanUrl.slice(0, 120);
+
+  return {
+    ok: true,
+    cleanUrl,
+    siteName,
+    installedVersion: instVer,
+    targetVersion: targVer,
+    statusVal,
+    finalError,
+  };
+}
 
 // Lazy once-per-isolate DDL guard agar tidak menjalankan 6 DDL per request
 let otaClientsSchemaReady = false;
@@ -113,30 +186,18 @@ otaHubRouter.post("/clients/report-status", async c => {
         500
       );
     const body = await c.req.json().catch(() => ({}));
+    const validated = validateOtaClientPayload(body);
+    if (!validated.ok) {
+      return c.json({ success: false, error: validated.error }, 400);
+    }
     const {
-      client_url,
-      site_name,
-      installed_version,
-      target_version,
-      rollout_status,
-      error_reason,
-    } = body;
-
-    if (!client_url || typeof client_url !== "string") {
-      return c.json({ success: false, error: "client_url wajib diisi" }, 400);
-    }
-
-    const cleanUrl = client_url.trim().replace(/\/+$/, "");
-    let statusVal = rollout_status || "received"; // 'received' | 'updated' | 'failed'
-    let finalError = error_reason || null;
-    if (
-      installed_version &&
-      target_version &&
-      otaAddonService.compareVersions(installed_version, target_version) >= 0
-    ) {
-      statusVal = "updated";
-      finalError = null;
-    }
+      cleanUrl,
+      siteName,
+      installedVersion,
+      targetVersion,
+      statusVal,
+      finalError,
+    } = validated;
 
     await ensureOtaClientsSchema(db);
 
@@ -157,9 +218,9 @@ otaHubRouter.post("/clients/report-status", async c => {
       )
       .bind(
         cleanUrl,
-        site_name || cleanUrl,
-        installed_version || "0.1.1",
-        target_version || "0.1.2",
+        siteName,
+        installedVersion,
+        targetVersion,
         statusVal,
         finalError
       )
@@ -185,28 +246,18 @@ const handleClientRegister = async (c: any) => {
         500
       );
     const body = await c.req.json().catch(() => ({}));
+    const validated = validateOtaClientPayload(body);
+    if (!validated.ok) {
+      return c.json({ success: false, error: validated.error }, 400);
+    }
     const {
-      client_url,
-      site_name,
-      installed_version,
-      target_version,
-      rollout_status,
-      error_reason,
-    } = body;
-    if (!client_url || typeof client_url !== "string") {
-      return c.json({ success: false, error: "client_url wajib diisi" }, 400);
-    }
-    const cleanUrl = client_url.trim().replace(/\/+$/, "");
-    let statusVal = rollout_status || "received";
-    let finalError = error_reason || null;
-    if (
-      installed_version &&
-      target_version &&
-      otaAddonService.compareVersions(installed_version, target_version) >= 0
-    ) {
-      statusVal = "updated";
-      finalError = null;
-    }
+      cleanUrl,
+      siteName,
+      installedVersion,
+      targetVersion,
+      statusVal,
+      finalError,
+    } = validated;
 
     await ensureOtaClientsSchema(db);
 
@@ -228,9 +279,9 @@ const handleClientRegister = async (c: any) => {
       )
       .bind(
         cleanUrl,
-        site_name || cleanUrl,
-        installed_version || "0.1.1",
-        target_version || "0.1.2",
+        siteName,
+        installedVersion,
+        targetVersion,
         statusVal,
         finalError
       )
@@ -252,8 +303,8 @@ const handleClientRegister = async (c: any) => {
 otaHubRouter.post("/clients/register", handleClientRegister);
 otaHubRouter.post("/clients/heartbeat", handleClientRegister);
 
-// 12. GET /git-status - Status sinkronisasi rilis Hub ke upstream Git (cakipin/cmsMu-go)
-otaHubRouter.get("/git-status", async c => {
+// 12. GET /git-status - Status sinkronisasi rilis Hub ke upstream Git (cakipin/cmsMu-go) (RBAC: Admin)
+otaHubRouter.get("/git-status", requireMinRole("admin"), async c => {
   try {
     const db = c.env?.DB;
     const url = new URL(c.req.url);
@@ -269,7 +320,10 @@ otaHubRouter.get("/git-status", async c => {
     try {
       const ghRes = await fetch(
         `https://raw.githubusercontent.com/cakipin/cmsMu-go/main/ota-manifest.json?t=${Date.now()}`,
-        { headers: { Accept: "application/json" } }
+        {
+          signal: AbortSignal.timeout(4000),
+          headers: { Accept: "application/json" },
+        }
       );
       if (ghRes.ok) {
         const ghJson: any = await ghRes.json();

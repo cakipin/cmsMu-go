@@ -447,6 +447,15 @@ export async function getCachedHtml(kv: any, key: string): Promise<string | null
   }
 }
 
+export function getSafeExecutionCtx(c: any): any | null {
+  if (!c) return null;
+  try {
+    return c.executionCtx ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function setCachedHtml(
   ctx: any,
   kv: any,

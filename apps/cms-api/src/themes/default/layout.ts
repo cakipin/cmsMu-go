@@ -67,6 +67,14 @@ export function _layout(
     };
   };
 
+  const safeHref = (url?: string): string => {
+    const u = String(url || "").trim();
+    if (!u) return "/";
+    if (u.startsWith("/") || u.startsWith("#")) return escapeHtml(u);
+    if (/^(https?:|mailto:|tel:)/i.test(u)) return escapeHtml(u);
+    return "/";
+  };
+
   const normalizeMenuUrl = (url?: string) => {
     const u = String(url || "").trim();
     if (!u || u === "/category/undefined" || u === "/kategori/berita") return "/berita";
@@ -212,6 +220,11 @@ export function _layout(
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+    }
+
+    html, body {
+      max-width: 100%;
+      overflow-x: clip;
     }
 
     body {
@@ -642,7 +655,7 @@ export function _layout(
         <a href="/" class="brand-title">
           ${
             siteLogo
-              ? `<img src="${escapeHtml(siteLogo)}" alt="${siteTitle}" class="brand-logo" onerror="this.outerHTML='<span>${siteTitle}</span>'">`
+              ? `<img src="${escapeHtml(siteLogo)}" alt="${siteTitle}" class="brand-logo" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline';"><span style="display:none;">${siteTitle}</span>`
               : `<span>${siteTitle}</span>`
           }
         </a>
@@ -654,7 +667,7 @@ export function _layout(
         ${headerMenus
           .map(
             (m: any) =>
-              `<a href="${escapeHtml(m.url || "#")}" class="nav-link">${escapeHtml(m.title || m.name || "")}</a>`
+              `<a href="${safeHref(m.url || "#")}" class="nav-link">${escapeHtml(m.title || m.name || "")}</a>`
           )
           .join("")}
       </nav>
@@ -700,7 +713,7 @@ export function _layout(
         ${headerMenus
           .map(
             (m: any) =>
-              `<li><a href="${escapeHtml(m.url || "#")}" class="mobile-nav-link"><i class="fas fa-angle-right" style="color:var(--text-muted);font-size:0.8rem;"></i> ${escapeHtml(m.title || m.name || "")}</a></li>`
+              `<li><a href="${safeHref(m.url || "#")}" class="mobile-nav-link"><i class="fas fa-angle-right" style="color:var(--text-muted);font-size:0.8rem;"></i> ${escapeHtml(m.title || m.name || "")}</a></li>`
           )
           .join("")}
       </ul>
@@ -727,7 +740,7 @@ export function _layout(
               .slice(0, 5)
               .map(
                 (m: any) =>
-                  `<li><a href="${escapeHtml(m.url || "#")}">${escapeHtml(m.title || m.name || "")}</a></li>`
+                  `<li><a href="${safeHref(m.url || "#")}">${escapeHtml(m.title || m.name || "")}</a></li>`
               )
               .join("")}
           </ul>

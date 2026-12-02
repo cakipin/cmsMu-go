@@ -2,6 +2,15 @@ import React from "react";
 import type { ComponentConfig } from "@puckeditor/core";
 import type { Props } from "../types";
 
+function sanitizeSvgIcon(raw: unknown): string {
+  const s = String(raw ?? "");
+  return s
+    .replace(/<(script|foreignObject|iframe|object|embed|animate|set)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(script|foreignObject|iframe|object|embed|animate|set)\b[^>]*\/?>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/javascript\s*:/gi, "");
+}
+
 export const FeatureGrid: ComponentConfig<Props["FeatureGrid"]> = {
   fields: {
     title: { type: "text" },
@@ -70,7 +79,7 @@ export const FeatureGrid: ComponentConfig<Props["FeatureGrid"]> = {
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
-                  dangerouslySetInnerHTML={{ __html: feature.svgIcon }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeSvgIcon(feature.svgIcon) }}
                 ></svg>
               </div>
               <h3 className="mb-3 text-xl font-bold text-slate-900">

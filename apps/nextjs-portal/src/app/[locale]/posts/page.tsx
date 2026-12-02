@@ -61,11 +61,19 @@ export default async function PostsListingPage({ params }: PostsPageProps) {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
                 gap: "2rem",
               }}
             >
-              {posts.map(post => (
+              {posts.map(post => {
+                const imgUrl = post.featuredImage || post.featured_image || "";
+                const rawDate = post.createdAt || post.created_at;
+                const parsedDate = rawDate ? new Date(rawDate) : null;
+                const formattedDate =
+                  parsedDate && !isNaN(parsedDate.getTime())
+                    ? parsedDate.toLocaleDateString(locale === "ar" ? "ar-EG" : "id-ID")
+                    : "";
+                return (
                 <article
                   key={post.id}
                   style={{
@@ -77,10 +85,10 @@ export default async function PostsListingPage({ params }: PostsPageProps) {
                     flexDirection: "column",
                   }}
                 >
-                  {post.featuredImage && (
+                  {imgUrl && (
                     <div style={{ height: "200px", overflow: "hidden", backgroundColor: "var(--border-subtle)" }}>
                       <img
-                        src={post.featuredImage}
+                        src={imgUrl}
                         alt={post.title}
                         style={{ width: "100%", height: "100%", objectFit: "cover" }}
                       />
@@ -138,11 +146,12 @@ export default async function PostsListingPage({ params }: PostsPageProps) {
                       }}
                     >
                       <span>{post.author || "Admin"}</span>
-                      <span>{new Date(post.createdAt).toLocaleDateString(locale === "ar" ? "ar-EG" : "id-ID")}</span>
+                      <span>{formattedDate}</span>
                     </div>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div

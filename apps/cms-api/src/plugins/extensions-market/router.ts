@@ -10,7 +10,7 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import {
   createCachedQuery,
   getDb,
@@ -19,6 +19,7 @@ import {
   themes as themesTable,
 } from "@cmsmu/db";
 import {
+  assertSafeWebhookTargetUrl,
   computeTarballSha256,
   validateExtensionManifest,
   verifyAndPrepareExtensionInstall,
@@ -121,7 +122,17 @@ async function loadDynamicCatalogFromSources(
       const [pluginRows, themeRows, settingRows] = await Promise.all([
         db.select().from(pluginsTable).limit(100),
         db.select().from(themesTable).limit(100).catch(() => []),
-        db.select().from(settingsTable).limit(100).catch(() => []),
+        db
+          .select()
+          .from(settingsTable)
+          .where(
+            inArray(settingsTable.key, [
+              "extensions_registry_url",
+              "extensions_registry_catalog",
+            ])
+          )
+          .limit(2)
+          .catch(() => []),
       ]);
 
       for (const p of pluginRows) {
@@ -147,7 +158,9 @@ async function loadDynamicCatalogFromSources(
   const remoteUrl = (env?.EXTENSION_REGISTRY_URL || dbRegistryUrl).trim();
   if (remoteUrl.startsWith("https://")) {
     try {
+      assertSafeWebhookTargetUrl(remoteUrl);
       const res = await fetch(remoteUrl, {
+        redirect: "error",
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(4000),
       });
@@ -443,12 +456,47 @@ extensionsMarketRouter.post("/install", async c => {
       }
 
       const manifest = manifestCheck.data;
-      const tarballBytes =
-        typeof body.tarballBase64 === "string" && body.tarballBase64.trim()
-          ? decodeBase64ToBytes(body.tarballBase64)
-          : typeof body.tarballContent === "string"
-            ? new TextEncoder().encode(body.tarballContent)
-            : new Uint8Array(0);
+      const MAX_TARBALL_B64_CHARS = 7_000_000;
+      const MAX_TARBALL_TEXT_CHARS = 5_000_000;
+      let tarballBytes: Uint8Array;
+      if (typeof body.tarballBase64 === "string" && body.tarballBase64.trim()) {
+        if (body.tarballBase64.length > MAX_TARBALL_B64_CHARS) {
+          return c.json(
+            {
+              success: false,
+              code: "ERR_TARBALL_TOO_LARGE",
+              error: "Ukuran payload tarball melebihi batas maksimal 5MB.",
+            },
+            413
+          );
+        }
+        try {
+          tarballBytes = decodeBase64ToBytes(body.tarballBase64);
+        } catch {
+          return c.json(
+            {
+              success: false,
+              code: "ERR_INVALID_BASE64",
+              error: "Payload tarballBase64 tidak valid.",
+            },
+            400
+          );
+        }
+      } else if (typeof body.tarballContent === "string") {
+        if (body.tarballContent.length > MAX_TARBALL_TEXT_CHARS) {
+          return c.json(
+            {
+              success: false,
+              code: "ERR_TARBALL_TOO_LARGE",
+              error: "Ukuran payload tarballContent melebihi batas maksimal 5MB.",
+            },
+            413
+          );
+        }
+        tarballBytes = new TextEncoder().encode(body.tarballContent);
+      } else {
+        tarballBytes = new Uint8Array(0);
+      }
 
       if (tarballBytes.byteLength === 0) {
         return c.json(

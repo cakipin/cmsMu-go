@@ -58,6 +58,18 @@ function getKv(env: any): KVNamespace | null {
 let memoryCfCredsCache: { creds: { apiToken?: string; zoneId?: string }; expiry: number } | null = null;
 let memoryGA4CredsCache: { creds: GA4Credentials; expiry: number } | null = null;
 
+export function clearStatsMemoryCaches(): void {
+  memoryRealtimeCache = null;
+  memoryDashboardCache = null;
+  memoryHistoryCache = null;
+  memoryGA4HistoryCache = null;
+  memoryCloudflareAnalyticsCache = null;
+  memoryGA4AnalyticsCache = null;
+  memoryCfCredsCache = null;
+  memoryGA4CredsCache = null;
+  memoryAnalyticsEnabledCache = null;
+}
+
 /**
  * Mengambil Cloudflare API Token & Zone ID secara aman
  * dari Environment Variables atau tabel options (dengan RAM cache 5 menit).
@@ -183,6 +195,7 @@ statsRouter.get("/realtime", requireMinRole("author"), async c => {
       `;
       const cfRes = await fetch("https://api.cloudflare.com/client/v4/graphql", {
         method: "POST",
+        signal: AbortSignal.timeout(8000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiToken}`,
@@ -323,6 +336,7 @@ statsRouter.get("/history", requireMinRole("author"), async c => {
       `;
       const cfRes = await fetch("https://api.cloudflare.com/client/v4/graphql", {
         method: "POST",
+        signal: AbortSignal.timeout(8000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiToken}`,
@@ -394,29 +408,20 @@ statsRouter.get("/dashboard", requireMinRole("author"), async c => {
     } catch (_) {}
   }
 
-  // Tier 3: D1 Counts for Content Entities Only (Anti-Scan: No queries to visitors or daily_stats)
+  // Tier 3: D1 Counts for Content Entities Only (Parallelized, Anti-Scan: No queries to visitors or daily_stats)
   try {
     const db = getDb(c.env.DB);
-    const postsCount = await db
-      .select({ c: sql<number>`COUNT(${posts.id})` })
-      .from(posts)
-      .get();
-    const pagesCount = await db
-      .select({ c: sql<number>`COUNT(${pages.id})` })
-      .from(pages)
-      .get();
-    const mediaCount = await db
-      .select({ c: sql<number>`COUNT(${mediaMeta.id})` })
-      .from(mediaMeta)
-      .get();
-    const usersCount = await db
-      .select({ c: sql<number>`COUNT(${users.id})` })
-      .from(users)
-      .get();
-    const viewsResult = await db
-      .select({ total: sql<number>`COALESCE(SUM(${posts.views}), 0)` })
-      .from(posts)
-      .get();
+    const [postsCount, pagesCount, mediaCount, usersCount, viewsResult] =
+      await Promise.all([
+        db.select({ c: sql<number>`COUNT(${posts.id})` }).from(posts).get(),
+        db.select({ c: sql<number>`COUNT(${pages.id})` }).from(pages).get(),
+        db.select({ c: sql<number>`COUNT(${mediaMeta.id})` }).from(mediaMeta).get(),
+        db.select({ c: sql<number>`COUNT(${users.id})` }).from(users).get(),
+        db
+          .select({ total: sql<number>`COALESCE(SUM(${posts.views}), 0)` })
+          .from(posts)
+          .get(),
+      ]);
 
     const resultData = {
       posts: postsCount?.c || 0,
@@ -507,6 +512,7 @@ statsRouter.get("/cloudflare", requireMinRole("editor"), async c => {
 
     const cfRes = await fetch("https://api.cloudflare.com/client/v4/graphql", {
       method: "POST",
+      signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiToken}`,
@@ -518,10 +524,9 @@ statsRouter.get("/cloudflare", requireMinRole("editor"), async c => {
     });
 
     if (!cfRes.ok) {
-      const errText = await cfRes.text();
       return c.json({
         configured: true,
-        error: `Cloudflare GraphQL API error: ${cfRes.status} ${errText}`,
+        error: `Cloudflare GraphQL API error (HTTP ${cfRes.status}). Periksa validitas Token & Zone ID.`,
         data: null,
       }, 502);
     }
@@ -684,11 +689,14 @@ async function checkAnalyticsEnabled(c: any): Promise<boolean> {
 
 // 3. POST Track Post View (Guarded by Analytics Toggle + Zero D1 Write via KV Buffer)
 statsRouter.post("/view/:id", async c => {
+  const id = parseInt(c.req.param("id"), 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: "Invalid post ID" }, 400);
+  }
   const isEnabled = await checkAnalyticsEnabled(c);
   if (!isEnabled) {
     return c.json({ success: true, enabled: false, source: "disabled" });
   }
-  const id = parseInt(c.req.param("id"), 10);
   try {
     const res = await recordBufferedView(c.env as any, "post", id);
     return c.json({ success: true, enabled: true, source: "kv_buffer", ...res });

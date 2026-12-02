@@ -12,6 +12,11 @@ import {
 } from "@cmsmu/db";
 import { eq, and, desc, asc } from "drizzle-orm";
 import type { Bindings } from "../../types";
+import {
+  ensurePostTagsBackfilled,
+  normalizePublicTagSlug,
+  postMatchesTagSlug,
+} from "./routes/taxonomy.router";
 
 export const publicApiRouter = new Hono<{ Bindings: Bindings }>();
 
@@ -92,38 +97,63 @@ publicApiRouter.get("/posts", async c => {
       // Jalur A: Filter Tag berbasis relasi terindeks `post_tags` (ZERO LIKE '%...%' Full Scan)
       if (tag) {
         const tagWithSpaces = tag.replace(/-/g, " ");
+        const normTag = normalizePublicTagSlug(tag) || tag;
+        await ensurePostTagsBackfilled(c.env.DB);
+        let rawRows: any[] = [];
         try {
           const { results } = await c.env.DB.prepare(
             `SELECT DISTINCT p.id, p.title, p.slug, p.excerpt, p.meta_title, p.meta_description, p.category, p.tags, p.featured_image, p.author, p.allow_comments, p.views, p.type, p.video_url, p.created_at
              FROM post_tags pt
              INNER JOIN posts p ON p.id = pt.post_id
-             WHERE pt.tag_slug IN (?, ?) AND p.status = 'publish'
+             WHERE pt.tag_slug IN (?, ?, ?) AND p.status = 'publish'
              ${category ? "AND p.category = ?" : ""}
              ORDER BY p.created_at DESC
              LIMIT ? OFFSET ?`
           )
             .bind(
               ...(category
-                ? [tag, tagWithSpaces, category, limit + 1, offset]
-                : [tag, tagWithSpaces, limit + 1, offset])
+                ? [normTag, tag, tagWithSpaces, category, limit + 1, offset]
+                : [normTag, tag, tagWithSpaces, limit + 1, offset])
             )
             .all();
-          let rawRows = (results || []) as any[];
-          if (search && search.length >= 2) {
-            rawRows = rawRows.filter(
-              r =>
-                String(r.title || "").toLowerCase().includes(search) ||
-                String(r.excerpt || "").toLowerCase().includes(search)
-            );
-          }
-          const hasNextPage = rawRows.length > limit;
-          return {
-            items: rawRows.slice(0, limit),
-            hasNextPage,
-          };
+          rawRows = (results || []) as any[];
         } catch {
-          return { items: [], hasNextPage: false };
+          rawRows = [];
         }
+
+        // Fallback berbatas aman (maks 60 artikel publish terbaru via idx_posts_status_date, 0 LIKE '%...%')
+        if (rawRows.length === 0) {
+          try {
+            const { results: recentRows } = await c.env.DB.prepare(
+              `SELECT id, title, slug, excerpt, meta_title, meta_description, category, tags, featured_image, author, allow_comments, views, type, video_url, created_at
+               FROM posts
+               WHERE status = 'publish' ${category ? "AND category = ?" : ""}
+               ORDER BY created_at DESC
+               LIMIT 60`
+            )
+              .bind(...(category ? [category] : []))
+              .all();
+            const matched = ((recentRows || []) as any[]).filter(row =>
+              postMatchesTagSlug(row.tags, normTag)
+            );
+            rawRows = matched.slice(offset, offset + limit + 1);
+          } catch {
+            rawRows = [];
+          }
+        }
+
+        if (search && search.length >= 2) {
+          rawRows = rawRows.filter(
+            r =>
+              String(r.title || "").toLowerCase().includes(search) ||
+              String(r.excerpt || "").toLowerCase().includes(search)
+          );
+        }
+        const hasNextPage = rawRows.length > limit;
+        return {
+          items: rawRows.slice(0, limit),
+          hasNextPage,
+        };
       }
 
       const db = getDb(c.env.DB);
@@ -199,7 +229,7 @@ publicApiRouter.get("/posts", async c => {
         items: rows.slice(0, limit),
         hasNextPage: rows.length > limit,
       };
-    });
+    }, { skipKv: Boolean(search) });
 
     c.header(
       "Cache-Control",
@@ -260,7 +290,7 @@ publicApiRouter.get("/posts/:slugOrId", async c => {
           .where(condition)
           .get()) || null
       );
-    });
+    }, { skipKvOnNull: true });
 
     if (!post) {
       return c.json(
@@ -354,7 +384,7 @@ publicApiRouter.get("/pages/:slugOrId", async c => {
           .where(condition)
           .get()) || null
       );
-    });
+    }, { skipKvOnNull: true });
 
     if (!page) {
       return c.json(
@@ -396,7 +426,7 @@ publicApiRouter.get("/sdui/:slug", async c => {
           .where(and(eq(pages.slug, slug), eq(pages.status, "publish")))
           .get()) || null
       );
-    });
+    }, { skipKvOnNull: true });
 
     let rawBody = page?.body;
 
@@ -545,7 +575,8 @@ publicApiRouter.get("/settings", async c => {
       const db = getDb(c.env.DB);
       const results = await db.select().from(settings).limit(200);
 
-      const sensitiveRegex = /(secret|token|password|private_key|api_key|webhook|cf_api|sso_client)/i;
+      const sensitiveRegex =
+        /(secret|token|password|private_key|api_key|webhook|cf_api|sso_client|deploy_hook|access_key|admin_email|ga_client|ga_private|ga4_|extensions_registry)/i;
       const out: Record<string, string> = {};
 
       for (const row of results || []) {

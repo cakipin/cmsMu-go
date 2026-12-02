@@ -74,7 +74,7 @@ export const sidebarBlock = `
                   <template x-if="!menu.href">
                     <a class="relative flex items-center rounded-xl py-2 min-h-[38px] text-[13px] font-medium text-slate-300 duration-150 ease-in-out hover:bg-white/[0.06] hover:text-white transition-colors" 
                        :class="[(view == menu.view || (menu.view === 'settings' && ['settings', 'seo', 'plugins', 'sso-setup', 'ota'].includes(view))) ? 'bg-white/[0.08] text-white shadow-sm border-l-2 border-teal-400 backdrop-blur-sm' : '', sidebarOpen ? 'px-2.5 gap-2.5' : 'px-0 justify-center w-full']" 
-                       @click="view = menu.view; if(menu.action) menu.action(); if(window.innerWidth < 1024) sidebarOpen = false;" 
+                       @click="if(menu.view === 'add' && typeof openEditor === 'function') { openEditor('post'); } else if (menu.view === 'add-page') { window.editingPageId = null; view = 'add-page'; } else { view = menu.view; } if(menu.action) menu.action(); if(window.innerWidth < 1024) sidebarOpen = false;" 
                        :title="menu.title" href="javascript:void(0);">
                       <i :class="[menu.icon + ' w-5 text-center text-sm transition-colors group-hover:text-teal-400', (view == menu.view || (menu.view === 'settings' && ['settings', 'seo', 'plugins', 'sso-setup', 'ota'].includes(view))) ? 'text-teal-400' : '']"></i> 
                       
